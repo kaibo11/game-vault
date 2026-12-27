@@ -54,6 +54,12 @@
           </svg>
           <span>添加游戏</span>
         </button>
+        <button id="btnCloudSync" class="top-action-btn" title="同步刮削数据到软路由 / 从软路由导入">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" stroke-linejoin="round" />
+          </svg>
+          <span>云端同步</span>
+        </button>
         <button id="btnBatchScrape" class="top-action-btn scrape-btn" title="批量联网刮削未识别的游戏">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" stroke-linejoin="round" />
@@ -505,6 +511,68 @@
             <button type="button" id="btnApplyJsonScrape" class="btn btn-primary">一键应用 JSON 刮削</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Cloud Sync (Soft Router) -->
+  <div id="cloudModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3>云端刮削同步（软路由）</h3>
+        <button class="modal-close" data-close="cloudModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>软路由云端地址（支持局域网 8888 / 统一入口 8081/downloads）</label>
+          <div class="input-with-btn">
+            <input id="cloudUrlInput" type="url" placeholder="http://192.168.71.38:8888" />
+            <button type="button" id="btnCheckCloud" class="btn btn-glass">检测连接</button>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>软路由后台账号（上传时验证）</label>
+            <input id="cloudUserInput" type="text" placeholder="root" />
+          </div>
+          <div class="form-group">
+            <label>软路由后台密码（上传时验证）</label>
+            <input id="cloudPassInput" type="password" placeholder="输入密码" />
+          </div>
+        </div>
+
+        <div id="cloudStatusBanner" class="scan-status">点击「检测连接」查看软路由云端已保存的刮削数量。</div>
+
+        <div class="cloud-cards">
+          <div class="cloud-card">
+            <div class="cloud-card-head">
+              <strong>上传当前刮削库到软路由</strong>
+              <span class="badge-soft">电脑 A → 软路由</span>
+            </div>
+            <p class="muted">把本机已刮削的游戏文字、高清海报、背景大图和截图同步上传到软路由保存，方便其他电脑直接拉取复用。</p>
+            <div class="checkbox-row">
+              <label class="checkbox-label">
+                <input id="cloudReplaceMode" type="checkbox" />
+                <span>完全覆盖云端（不勾选则与云端已有游戏合并）</span>
+              </label>
+            </div>
+            <button type="button" id="btnCloudPush" class="btn btn-primary">上传刮削信息到云端</button>
+          </div>
+
+          <div class="cloud-card">
+            <div class="cloud-card-head">
+              <strong>从软路由导入（仅更新本地已有游戏）</strong>
+              <span class="badge-soft green">软路由 → 电脑 B</span>
+            </div>
+            <p class="muted">只匹配并更新当前电脑游戏库中<strong>已经存在</strong>的游戏封面与简介；<strong>不会</strong>新增本机没有的游戏，也<strong>不会</strong>改动本地 EXE 路径与游玩记录。</p>
+            <button type="button" id="btnCloudPull" class="btn btn-play">从云端导入匹配游戏</button>
+          </div>
+        </div>
+
+        <div id="cloudProgressBox" class="cloud-progress-box hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-glass" data-close="cloudModal">关闭</button>
       </div>
     </div>
   </div>

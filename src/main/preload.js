@@ -54,7 +54,17 @@ contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
 
+  // Cloud Sync (Soft Router)
+  checkCloudStatus: (serverUrl) => ipcRenderer.invoke('cloud:status', serverUrl),
+  pushCloudScrapes: (options) => ipcRenderer.invoke('cloud:push', options),
+  pullCloudScrapes: (options) => ipcRenderer.invoke('cloud:pull', options),
+
   // Events from main process
+  onCloudProgress: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud:progress', listener);
+    return () => ipcRenderer.removeListener('cloud:progress', listener);
+  },
   onGameStatus: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('game:status', listener);

@@ -14,6 +14,9 @@ class LibraryStore {
         posterScale: 1,
         minimizeOnLaunch: false,
         defaultScraperSource: 'steam',
+        cloudServerUrl: 'http://192.168.71.38:8888',
+        cloudUsername: 'root',
+        cloudPassword: '1',
         sortBy: 'addedAt',
         sortOrder: 'desc',
         viewMode: 'grid'

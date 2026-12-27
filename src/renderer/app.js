@@ -896,6 +896,97 @@ function bindEvents() {
     }
   });
 
+  // Cloud Sync Modal
+  async function refreshCloudStatus(silent = false) {
+    const url = $('cloudUrlInput').value.trim();
+    const banner = $('cloudStatusBanner');
+    if (!url) return;
+    banner.textContent = '正在检测软路由云端连接...';
+    try {
+      const st = await window.api.checkCloudStatus(url);
+      const timeStr = st.updated_at ? new Date(st.updated_at * 1000).toLocaleString('zh-CN') : '暂无记录';
+      banner.textContent = `🟢 已连接软路由云端 · 当前已保存 ${st.count || 0} 款游戏刮削数据（最近更新：${timeStr}）`;
+      if (!silent) showToast('软路由连接正常', 'success');
+    } catch (err) {
+      const msg = String(err.message || '连接失败').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+      banner.textContent = `🔴 连接失败：${msg}`;
+      if (!silent) showToast(`连接失败：${msg}`, 'error');
+    }
+  }
+
+  $('btnCloudSync').addEventListener('click', () => {
+    $('cloudUrlInput').value = state.settings.cloudServerUrl || 'http://192.168.71.38:8888';
+    $('cloudUserInput').value = state.settings.cloudUsername || 'root';
+    $('cloudPassInput').value = state.settings.cloudPassword || '1';
+    $('cloudProgressBox').classList.add('hidden');
+    $('cloudProgressBox').textContent = '';
+    openModal('cloudModal');
+    refreshCloudStatus(true);
+  });
+
+  $('btnCheckCloud').addEventListener('click', () => refreshCloudStatus(false));
+
+  $('btnCloudPush').addEventListener('click', async () => {
+    const btnPush = $('btnCloudPush');
+    const btnPull = $('btnCloudPull');
+    const box = $('cloudProgressBox');
+    btnPush.disabled = true;
+    btnPull.disabled = true;
+    box.classList.remove('hidden');
+    box.textContent = '正在准备上传刮削信息与海报缓存...';
+    try {
+      const res = await window.api.pushCloudScrapes({
+        serverUrl: $('cloudUrlInput').value.trim(),
+        username: $('cloudUserInput').value.trim(),
+        password: $('cloudPassInput').value,
+        mode: $('cloudReplaceMode').checked ? 'replace' : 'merge'
+      });
+      state.settings = await window.api.getSettings();
+      box.textContent = `✅ 上传完成！本次同步 ${res.uploadedCount} 款游戏（含海报/背景/截图），云端当前共保存 ${res.cloudTotal} 款游戏刮削数据。`;
+      showToast(`已成功上传 ${res.uploadedCount} 款刮削数据到软路由`, 'success');
+      refreshCloudStatus(true);
+    } catch (err) {
+      const msg = String(err.message || '上传失败').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+      box.textContent = `❌ 上传失败：${msg}`;
+      showToast(msg, 'error');
+    } finally {
+      btnPush.disabled = false;
+      btnPull.disabled = false;
+    }
+  });
+
+  $('btnCloudPull').addEventListener('click', async () => {
+    const btnPush = $('btnCloudPush');
+    const btnPull = $('btnCloudPull');
+    const box = $('cloudProgressBox');
+    btnPush.disabled = true;
+    btnPull.disabled = true;
+    box.classList.remove('hidden');
+    box.textContent = '正在从软路由拉取并匹配本地已有游戏...';
+    try {
+      const res = await window.api.pullCloudScrapes({
+        serverUrl: $('cloudUrlInput').value.trim()
+      });
+      state.settings = await window.api.getSettings();
+      await refreshLibrary();
+      const matchedPreview = res.updatedTitles?.length
+        ? `\n已更新游戏：${res.updatedTitles.slice(0, 8).join('、')}${res.updatedTitles.length > 8 ? ' 等' : ''}`
+        : '';
+      box.textContent =
+        `✅ 导入完成！匹配并更新本地已有游戏 ${res.matchedCount} 款` +
+        `（本地共 ${res.localTotal} 款，云端共 ${res.cloudTotal} 款，未在本机安装的游戏已自动跳过）。` +
+        matchedPreview;
+      showToast(`已从软路由更新 ${res.matchedCount} 款本地游戏刮削信息`, 'success');
+    } catch (err) {
+      const msg = String(err.message || '导入失败').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+      box.textContent = `❌ 导入失败：${msg}`;
+      showToast(msg, 'error');
+    } finally {
+      btnPush.disabled = false;
+      btnPull.disabled = false;
+    }
+  });
+
   // Detail View buttons
   $('detailBackBtn').addEventListener('click', closeDetail);
   $('detailLaunchBtn').addEventListener('click', () => {
@@ -1199,6 +1290,14 @@ function bindEvents() {
     else state.runningIds.delete(gameId);
     if (game) upsertGameInState(game);
     else renderAll();
+  });
+
+  window.api.onCloudProgress((payload) => {
+    const box = $('cloudProgressBox');
+    if (box && payload?.message) {
+      box.classList.remove('hidden');
+      box.textContent = `⏳ ${payload.message}`;
+    }
   });
 
   window.api.onScrapeProgress((payload) => {

@@ -15,6 +15,11 @@ const {
   applyMetadataJsonForGame,
   buildExportJson
 } = require('./scraper');
+const {
+  checkCloudStatus,
+  pushScrapedToCloud,
+  pullMatchingFromCloud
+} = require('./cloudSync');
 
 // Register privileged media:// scheme for local cached artwork
 protocol.registerSchemesAsPrivileged([
@@ -424,6 +429,27 @@ function registerIpcHandlers() {
   // Settings
   ipcMain.handle('settings:get', () => store.getSettings());
   ipcMain.handle('settings:update', (_event, patch) => store.updateSettings(patch));
+
+  // Cloud Sync (Soft Router)
+  ipcMain.handle('cloud:status', (_event, serverUrl) => checkCloudStatus(serverUrl));
+
+  ipcMain.handle('cloud:push', async (_event, options) => {
+    store.updateSettings({
+      cloudServerUrl: options.serverUrl,
+      cloudUsername: options.username,
+      cloudPassword: options.password
+    });
+    return pushScrapedToCloud(store, options, (progress) => {
+      sendToRenderer('cloud:progress', progress);
+    });
+  });
+
+  ipcMain.handle('cloud:pull', async (_event, options) => {
+    store.updateSettings({ cloudServerUrl: options.serverUrl });
+    return pullMatchingFromCloud(store, options, (progress) => {
+      sendToRenderer('cloud:progress', progress);
+    });
+  });
 }
 
 async function runBatchScrape(gameIds) {

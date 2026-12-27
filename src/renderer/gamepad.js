@@ -71,6 +71,7 @@
     if (ctx.type === 'detail') {
       const selector = [
         '#detailLaunchBtn',
+        '#detailLaunchAllBtn',
         '#detailFavBtn',
         '#detailReplaceBackdropBtn',
         '#detailBackBtn',
@@ -78,6 +79,8 @@
         '#detailScrapeBtn',
         '#detailEditBtn',
         '#detailDeleteBtn',
+        '#detailAddInstanceBtn',
+        '.instance-card button',
         '#detailReplacePosterBtn',
         '.shot-thumb'
       ].join(', ');

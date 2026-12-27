@@ -1,9 +1,10 @@
 const state = {
   games: [],
-  runningIds: new Set(),
+  runningMap: {}, // { [gameId]: string[] of instanceIds }
   settings: {
     posterScale: 1,
     minimizeOnLaunch: false,
+    multiLaunchDelayMs: 1500,
     sortBy: 'addedAt',
     viewMode: 'grid'
   },
@@ -14,8 +15,19 @@ const state = {
   scannedItems: [],
   scrapeTargetGameId: null,
   scrapeSource: 'steam',
-  scrapeSearchResults: []
+  scrapeSearchResults: [],
+  quickLaunchGameId: null
 };
+
+function getRunningInstances(gameId) {
+  return Array.isArray(state.runningMap[gameId]) ? state.runningMap[gameId] : [];
+}
+function isGameRunning(gameId) {
+  return getRunningInstances(gameId).length > 0;
+}
+function isInstanceRunning(gameId, instanceId) {
+  return getRunningInstances(gameId).includes(instanceId);
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -247,10 +259,15 @@ function renderHero() {
   $('heroDesc').textContent =
     game.description || '点击「刮削 / 重新识别」自动拉取游戏高清海报、背景大图与中文简介。';
 
-  const isRunning = state.runningIds.has(game.id);
-  $('heroLaunchText').textContent = isRunning ? '运行中...' : '立即启动';
+  const runningCnt = getRunningInstances(game.id).length;
+  const profiles = game.launchProfiles || [];
+  if (runningCnt > 0) {
+    $('heroLaunchText').textContent = profiles.length > 1 ? `运行中 (${runningCnt}/${profiles.length})` : '运行中...';
+  } else {
+    $('heroLaunchText').textContent = profiles.length > 1 ? `多开启动 (${profiles.length})` : '立即启动';
+  }
 
-  $('heroLaunchBtn').onclick = () => launchGame(game.id);
+  $('heroLaunchBtn').onclick = () => triggerPlayAction(game.id);
   $('heroDetailBtn').onclick = () => openDetail(game.id);
   $('heroNextBtn').classList.toggle('hidden', candidates.length <= 1);
   $('heroNextBtn').onclick = () => {
@@ -314,7 +331,7 @@ function renderGames() {
     });
     el.addEventListener('dblclick', (e) => {
       if (e.target.closest('button')) return;
-      launchGame(id);
+      triggerPlayAction(id);
     });
   });
 
@@ -323,7 +340,7 @@ function renderGames() {
       e.stopPropagation();
       const id = btn.dataset.id;
       const action = btn.dataset.action;
-      if (action === 'play') launchGame(id);
+      if (action === 'play') triggerPlayAction(id);
       else if (action === 'fav') toggleFavorite(id);
       else if (action === 'scrape') openScrapeModal(id);
       else if (action === 'edit') openEditModal(id);
@@ -332,7 +349,9 @@ function renderGames() {
 }
 
 function renderPosterCard(g) {
-  const isRunning = state.runningIds.has(g.id);
+  const runningCnt = getRunningInstances(g.id).length;
+  const isRunning = runningCnt > 0;
+  const profileCount = (g.launchProfiles || []).length;
   const subParts = [];
   if (g.releaseYear) subParts.push(g.releaseYear);
   if (g.genres?.length) subParts.push(g.genres[0]);
@@ -341,12 +360,14 @@ function renderPosterCard(g) {
 
   let topLeftBadge = '';
   if (isRunning) {
-    topLeftBadge = '<span class="running-dot-badge">运行中</span>';
+    topLeftBadge = `<span class="running-dot-badge">${profileCount > 1 ? `运行中 ${runningCnt}/${profileCount}` : '运行中'}</span>`;
   } else if (g.reviewScore) {
     topLeftBadge = `<span class="score-pill">★ ${g.reviewScore}%</span>`;
   } else if (!g.scraped) {
     topLeftBadge = '<span class="unscraped-pill">待刮削</span>';
   }
+
+  const topRightBadge = profileCount > 1 ? `<span class="multi-badge">×${profileCount} 多开</span>` : '';
 
   const artHtml = g.posterUrl
     ? `<img class="poster-img" src="${escapeHtml(g.posterUrl)}" alt="${escapeHtml(g.title)}" loading="lazy" />`
@@ -357,11 +378,12 @@ function renderPosterCard(g) {
        </div>`;
 
   return `
-    <article class="poster-card" data-game-id="${g.id}" title="${escapeHtml(g.title)}（单击看详情 / 双击启动 EXE）">
+    <article class="poster-card" data-game-id="${g.id}" title="${escapeHtml(g.title)}（单击看详情 / 双击${profileCount > 1 ? '选择多开实例' : '启动 EXE'}）">
       <div class="poster-frame">
         ${artHtml}
         <div class="poster-top-badges">
           ${topLeftBadge}
+          ${topRightBadge}
         </div>
         <div class="poster-hover-overlay">
           <div class="hover-top-actions">
@@ -394,7 +416,9 @@ function renderPosterCard(g) {
 }
 
 function renderListRow(g) {
-  const isRunning = state.runningIds.has(g.id);
+  const runningCnt = getRunningInstances(g.id).length;
+  const isRunning = runningCnt > 0;
+  const profileCount = (g.launchProfiles || []).length;
   const thumb = g.posterUrl
     ? `<img src="${escapeHtml(g.posterUrl)}" alt="" />`
     : `<div class="poster-fallback" style="background:${titleGradient(g.title)}; padding:6px;">
@@ -407,7 +431,8 @@ function renderListRow(g) {
       <div class="list-info">
         <div class="list-title-line">
           <span class="list-title">${escapeHtml(g.title)}</span>
-          ${isRunning ? '<span class="running-dot-badge">运行中</span>' : ''}
+          ${isRunning ? `<span class="running-dot-badge">${profileCount > 1 ? `运行中 ${runningCnt}/${profileCount}` : '运行中'}</span>` : ''}
+          ${profileCount > 1 ? `<span class="multi-badge">×${profileCount} 多开</span>` : ''}
           ${g.reviewScore ? `<span class="score-pill">★ ${g.reviewScore}%</span>` : ''}
           ${!g.scraped ? '<span class="unscraped-pill">待刮削</span>' : ''}
         </div>
@@ -457,9 +482,23 @@ function openDetail(gameId) {
   }
 
   $('detailTitle').textContent = game.title;
-  const isRunning = state.runningIds.has(game.id);
-  $('detailRunningPill').classList.toggle('hidden', !isRunning);
-  $('detailLaunchText').textContent = isRunning ? '运行中（再次启动）' : '开始游戏';
+  const profiles = game.launchProfiles || [];
+  const runningCnt = getRunningInstances(game.id).length;
+  const isRunning = runningCnt > 0;
+  const runningPill = $('detailRunningPill');
+  runningPill.classList.toggle('hidden', !isRunning);
+  runningPill.textContent = profiles.length > 1 ? `● 运行中 (${runningCnt}/${profiles.length})` : '● 运行中';
+
+  $('detailLaunchText').textContent =
+    profiles.length > 1 ? `启动${profiles[0]?.name || '主客户端'}` : isRunning ? '运行中（再次启动）' : '开始游戏';
+
+  const launchAllBtn = $('detailLaunchAllBtn');
+  if (profiles.length > 1) {
+    launchAllBtn.classList.remove('hidden');
+    $('detailLaunchAllText').textContent = `一键全部多开 (${profiles.length})`;
+  } else {
+    launchAllBtn.classList.add('hidden');
+  }
 
   const metaItems = [];
   if (game.releaseYear) metaItems.push(game.releaseYear);
@@ -512,23 +551,60 @@ function openDetail(gameId) {
     shotsBlock.classList.add('hidden');
   }
 
-  // EXE info
-  const exeBadge = $('detailExeStatus');
-  if (game.exeExists) {
-    exeBadge.textContent = 'EXE 就绪';
-    exeBadge.classList.remove('missing');
-  } else {
-    exeBadge.textContent = '文件缺失';
-    exeBadge.classList.add('missing');
-  }
-  $('detailExePath').textContent = game.exePath || '未设置';
+  // Multi-Instance Launch Profiles list
+  $('multiDelaySelect').value = String(state.settings.multiLaunchDelayMs ?? 1500);
+  const instContainer = $('detailInstancesList');
+  instContainer.innerHTML = profiles
+    .map((p) => {
+      const pRunning = isInstanceRunning(game.id, p.id);
+      const statusBadge = pRunning
+        ? '<span class="running-dot-badge">运行中</span>'
+        : p.exeExists
+          ? '<span class="exe-badge">EXE 就绪</span>'
+          : '<span class="exe-badge missing">文件缺失</span>';
 
-  if (game.launchArgs) {
-    $('detailArgsRow').classList.remove('hidden');
-    $('detailLaunchArgs').textContent = game.launchArgs;
-  } else {
-    $('detailArgsRow').classList.add('hidden');
-  }
+      return `
+        <div class="instance-card ${pRunning ? 'running' : ''}">
+          <div class="instance-info">
+            <div class="instance-head">
+              <span class="instance-name">${escapeHtml(p.name)}</span>
+              ${p.isMain ? '<span class="badge-soft">主</span>' : '<span class="badge-soft green">多开分身</span>'}
+              ${statusBadge}
+            </div>
+            <div class="instance-path">${escapeHtml(p.exePath || '未设置路径')}</div>
+            ${p.launchArgs ? `<div class="muted">启动参数：<code>${escapeHtml(p.launchArgs)}</code></div>` : ''}
+          </div>
+          <div class="instance-actions">
+            <button class="btn btn-play" data-inst-action="launch" data-inst-id="${escapeHtml(p.id)}">启动</button>
+            <button class="btn btn-glass" data-inst-action="folder" data-inst-id="${escapeHtml(p.id)}">目录</button>
+            <button class="btn btn-glass" data-inst-action="edit" data-inst-id="${escapeHtml(p.id)}">编辑</button>
+            ${p.isMain ? '' : `<button class="btn btn-danger-subtle" data-inst-action="delete" data-inst-id="${escapeHtml(p.id)}">删除</button>`}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  instContainer.querySelectorAll('button[data-inst-action]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const action = btn.dataset.instAction;
+      const instId = btn.dataset.instId;
+      if (action === 'launch') {
+        launchGame(game.id, instId);
+      } else if (action === 'folder') {
+        const ok = await window.api.openGameFolder(game.id, instId);
+        if (!ok) showToast('找不到该实例目录', 'error');
+      } else if (action === 'edit') {
+        openInstanceModal(game.id, instId);
+      } else if (action === 'delete') {
+        const prof = profiles.find((x) => x.id === instId);
+        if (!confirm(`确定要移除多开实例「${prof?.name || ''}」吗？（不会删除硬盘里的游戏文件）`)) return;
+        const updated = await window.api.deleteInstance(game.id, instId);
+        upsertGameInState(updated);
+        showToast('已移除该多开实例');
+      }
+    });
+  });
 }
 
 function closeDetail() {
@@ -568,14 +644,107 @@ function upsertGameInState(updatedGame) {
   renderAll();
 }
 
-async function launchGame(gameId) {
-  try {
-    const res = await window.api.launchGame(gameId);
-    if (res?.game) upsertGameInState(res.game);
-    showToast(`正在启动「${res?.game?.title || '游戏'}」`, 'success');
-  } catch (err) {
-    showToast(err.message || '启动失败，请检查 EXE 路径', 'error');
+function triggerPlayAction(gameId) {
+  const game = state.games.find((g) => g.id === gameId);
+  if (!game) return;
+  if ((game.launchProfiles || []).length > 1) {
+    openQuickLaunchModal(gameId);
+  } else {
+    launchGame(gameId, 'main');
   }
+}
+
+async function launchGame(gameId, instanceId = 'main') {
+  try {
+    const res = await window.api.launchGame(gameId, instanceId);
+    if (res?.game) upsertGameInState(res.game);
+    const label = res?.instanceName && res.instanceName !== '主客户端' ? ` - ${res.instanceName}` : '';
+    showToast(`正在启动「${res?.game?.title || '游戏'}${label}」`, 'success');
+  } catch (err) {
+    const msg = String(err.message || '启动失败，请检查 EXE 路径').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+    showToast(msg, 'error');
+  }
+}
+
+async function launchAllInstances(gameId) {
+  const game = state.games.find((g) => g.id === gameId);
+  if (!game) return;
+  const delayMs = Number(state.settings.multiLaunchDelayMs ?? 1500);
+  showToast(`正在按 ${(delayMs / 1000).toFixed(1)} 秒间隔错峰启动全部 ${(game.launchProfiles || []).length} 个客户端...`);
+  try {
+    const res = await window.api.launchAllInstances(gameId, delayMs);
+    if (res?.game) upsertGameInState(res.game);
+    if (res.errors?.length) {
+      showToast(`已启动 ${res.launchedCount}/${res.total} 个，部分失败：${res.errors[0]}`, 'error');
+    } else {
+      showToast(`多开完成：已依次启动全部 ${res.launchedCount} 个客户端`, 'success');
+    }
+  } catch (err) {
+    const msg = String(err.message || '多开启动失败').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+    showToast(msg, 'error');
+  }
+}
+
+function openInstanceModal(gameId, instanceId = '') {
+  const game = state.games.find((g) => g.id === gameId);
+  if (!game) return;
+  $('instGameId').value = gameId;
+  $('instId').value = instanceId;
+  if (instanceId) {
+    const prof = (game.launchProfiles || []).find((p) => p.id === instanceId);
+    $('instanceModalTitle').textContent = `编辑启动实例：${prof?.name || ''}`;
+    $('instName').value = prof?.name || '';
+    $('instExePath').value = prof?.exePath || '';
+    $('instLaunchArgs').value = prof?.launchArgs || '';
+  } else {
+    const nextNum = (game.launchProfiles || []).length + 1;
+    $('instanceModalTitle').textContent = `为「${game.title}」添加多开客户端目录`;
+    $('instName').value = `小号 ${nextNum - 1}`;
+    $('instExePath').value = '';
+    $('instLaunchArgs').value = '';
+  }
+  openModal('instanceModal');
+  $('instName').focus();
+}
+
+function openQuickLaunchModal(gameId) {
+  const game = state.games.find((g) => g.id === gameId);
+  if (!game) return;
+  state.quickLaunchGameId = gameId;
+  const profiles = game.launchProfiles || [];
+  const delaySec = (Number(state.settings.multiLaunchDelayMs ?? 1500) / 1000).toFixed(1);
+  $('quickLaunchTitle').textContent = `${game.title} · 选择多开实例`;
+  $('quickLaunchAllText').textContent = `⚡ 一键全部多开（${profiles.length} 个客户端，间隔 ${delaySec}s）`;
+
+  const list = $('quickLaunchList');
+  list.innerHTML = profiles
+    .map((p) => {
+      const running = isInstanceRunning(game.id, p.id);
+      return `
+        <div class="quick-launch-row ${running ? 'running' : ''}">
+          <div class="quick-launch-info">
+            <div class="instance-head">
+              <span class="instance-name">${escapeHtml(p.name)}</span>
+              ${running ? '<span class="running-dot-badge">运行中</span>' : ''}
+              ${!p.exeExists ? '<span class="exe-badge missing">文件缺失</span>' : ''}
+            </div>
+            <div class="quick-launch-sub" title="${escapeHtml(p.exePath)}">${escapeHtml(p.exePath)}</div>
+          </div>
+          <button class="btn btn-play" data-ql-inst="${escapeHtml(p.id)}">启动</button>
+        </div>
+      `;
+    })
+    .join('');
+
+  list.querySelectorAll('button[data-ql-inst]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const instId = btn.dataset.qlInst;
+      closeModal('quickLaunchModal');
+      await launchGame(game.id, instId);
+    });
+  });
+
+  openModal('quickLaunchModal');
 }
 
 async function toggleFavorite(gameId) {
@@ -990,7 +1159,58 @@ function bindEvents() {
   // Detail View buttons
   $('detailBackBtn').addEventListener('click', closeDetail);
   $('detailLaunchBtn').addEventListener('click', () => {
-    if (state.selectedGameId) launchGame(state.selectedGameId);
+    if (state.selectedGameId) launchGame(state.selectedGameId, 'main');
+  });
+  $('detailLaunchAllBtn').addEventListener('click', () => {
+    if (state.selectedGameId) launchAllInstances(state.selectedGameId);
+  });
+  $('detailAddInstanceBtn').addEventListener('click', () => {
+    if (state.selectedGameId) openInstanceModal(state.selectedGameId, '');
+  });
+  $('multiDelaySelect').addEventListener('change', async (e) => {
+    state.settings = await window.api.updateSettings({ multiLaunchDelayMs: Number(e.target.value) });
+    showToast(`多开错峰间隔已设为 ${(Number(e.target.value) / 1000).toFixed(1)} 秒`, 'success');
+  });
+
+  // Instance Modal events
+  $('btnPickInstExe').addEventListener('click', async () => {
+    const picked = await window.api.selectExe();
+    if (!picked) return;
+    $('instExePath').value = picked.exePath;
+  });
+  $('instanceForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const gameId = $('instGameId').value;
+    const instId = $('instId').value;
+    const payload = {
+      name: $('instName').value.trim(),
+      exePath: $('instExePath').value.trim(),
+      launchArgs: $('instLaunchArgs').value.trim()
+    };
+    try {
+      const updated = instId
+        ? await window.api.updateInstance(gameId, instId, payload)
+        : await window.api.addInstance(gameId, payload);
+      upsertGameInState(updated);
+      closeModal('instanceModal');
+      showToast(instId ? '已更新启动实例' : '已添加多开客户端目录', 'success');
+    } catch (err) {
+      const msg = String(err.message || '保存失败').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+      showToast(msg, 'error');
+    }
+  });
+
+  // Quick Launch Modal events
+  $('btnQuickLaunchAll').addEventListener('click', async () => {
+    const gid = state.quickLaunchGameId;
+    if (!gid) return;
+    closeModal('quickLaunchModal');
+    await launchAllInstances(gid);
+  });
+  $('btnQuickOpenDetail').addEventListener('click', () => {
+    const gid = state.quickLaunchGameId;
+    closeModal('quickLaunchModal');
+    if (gid) openDetail(gid);
   });
   $('detailFavBtn').addEventListener('click', () => {
     if (state.selectedGameId) toggleFavorite(state.selectedGameId);
@@ -1285,9 +1505,16 @@ function bindEvents() {
   });
 
   // Main Process push events
-  window.api.onGameStatus(({ gameId, running, game }) => {
-    if (running) state.runningIds.add(gameId);
-    else state.runningIds.delete(gameId);
+  window.api.onGameStatus(({ gameId, instanceId, running, runningMap, game }) => {
+    if (runningMap && typeof runningMap === 'object') {
+      state.runningMap = runningMap;
+    } else if (gameId) {
+      const cur = new Set(getRunningInstances(gameId));
+      const key = instanceId || 'main';
+      if (running) cur.add(key);
+      else cur.delete(key);
+      state.runningMap[gameId] = Array.from(cur);
+    }
     if (game) upsertGameInState(game);
     else renderAll();
   });
@@ -1330,7 +1557,7 @@ async function init() {
   ]);
   state.settings = { ...state.settings, ...settings };
   state.games = games || [];
-  state.runningIds = new Set(running || []);
+  state.runningMap = running && typeof running === 'object' && !Array.isArray(running) ? running : {};
   renderAll();
 }
 
@@ -1338,7 +1565,7 @@ async function init() {
 window.gameVault = {
   openDetail,
   closeDetail,
-  launchGame,
+  launchGame: triggerPlayAction,
   toggleFavorite,
   openScrapeModal,
   showToast

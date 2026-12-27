@@ -29,10 +29,14 @@ contextBridge.exposeInMainWorld('api', {
   deleteGame: (id) => ipcRenderer.invoke('games:delete', id),
   toggleFavorite: (id) => ipcRenderer.invoke('games:toggleFavorite', id),
   setCustomArtwork: (id, filePath, kind) => ipcRenderer.invoke('games:setArtwork', id, filePath, kind),
+  addInstance: (gameId, input) => ipcRenderer.invoke('games:addInstance', gameId, input),
+  updateInstance: (gameId, instanceId, input) => ipcRenderer.invoke('games:updateInstance', gameId, instanceId, input),
+  deleteInstance: (gameId, instanceId) => ipcRenderer.invoke('games:deleteInstance', gameId, instanceId),
 
   // Launch & OS integration
-  launchGame: (id) => ipcRenderer.invoke('games:launch', id),
-  openGameFolder: (id) => ipcRenderer.invoke('games:openFolder', id),
+  launchGame: (id, instanceId) => ipcRenderer.invoke('games:launch', id, instanceId),
+  launchAllInstances: (id, delayMs) => ipcRenderer.invoke('games:launchAll', id, delayMs),
+  openGameFolder: (id, instanceId) => ipcRenderer.invoke('games:openFolder', id, instanceId),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
 
   // Scanner

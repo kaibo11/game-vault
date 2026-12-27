@@ -14,6 +14,7 @@ class LibraryStore {
         posterScale: 1,
         minimizeOnLaunch: false,
         defaultScraperSource: 'steam',
+        multiLaunchDelayMs: 1500,
         cloudServerUrl: 'http://192.168.71.38:8888',
         cloudUsername: 'root',
         cloudPassword: '1',
@@ -83,12 +84,42 @@ class LibraryStore {
     return full;
   }
 
+  _buildLaunchProfiles(game) {
+    const mainExists = game.exePath ? fs.existsSync(game.exePath) : false;
+    const profiles = [
+      {
+        id: 'main',
+        name: game.mainInstanceName || '主客户端',
+        exePath: game.exePath || '',
+        launchArgs: game.launchArgs || '',
+        exeExists: mainExists,
+        isMain: true
+      }
+    ];
+    if (Array.isArray(game.instances)) {
+      for (const inst of game.instances) {
+        if (!inst || !inst.id) continue;
+        profiles.push({
+          id: inst.id,
+          name: inst.name || '分身客户端',
+          exePath: inst.exePath || '',
+          launchArgs: inst.launchArgs || '',
+          exeExists: inst.exePath ? fs.existsSync(inst.exePath) : false,
+          isMain: false
+        });
+      }
+    }
+    return profiles;
+  }
+
   _hydrateGame(game) {
     const v = game.artworkVersion || 1;
-    const exeExists = game.exePath ? fs.existsSync(game.exePath) : false;
+    const launchProfiles = this._buildLaunchProfiles(game);
+    const exeExists = launchProfiles[0]?.exeExists || false;
     return {
       ...game,
       exeExists,
+      launchProfiles,
       posterUrl: this.getMediaUrl(game.posterPath, v),
       backdropUrl: this.getMediaUrl(game.backdropPath, v),
       logoUrl: this.getMediaUrl(game.logoPath, v),
@@ -112,10 +143,25 @@ class LibraryStore {
     return this.data.games.find((g) => g.id === id) || null;
   }
 
+  getLaunchProfile(gameId, instanceId = 'main') {
+    const raw = this.getRawGameById(gameId);
+    if (!raw) return null;
+    const profiles = this._buildLaunchProfiles(raw);
+    return profiles.find((p) => p.id === instanceId) || profiles[0] || null;
+  }
+
   findByExePath(exePath) {
     if (!exePath) return null;
     const norm = path.normalize(exePath).toLowerCase();
-    return this.data.games.find((g) => g.exePath && path.normalize(g.exePath).toLowerCase() === norm) || null;
+    return (
+      this.data.games.find((g) => {
+        if (g.exePath && path.normalize(g.exePath).toLowerCase() === norm) return true;
+        if (Array.isArray(g.instances)) {
+          return g.instances.some((inst) => inst?.exePath && path.normalize(inst.exePath).toLowerCase() === norm);
+        }
+        return false;
+      }) || null
+    );
   }
 
   addGame(input) {
@@ -133,6 +179,8 @@ class LibraryStore {
       exePath: input.exePath || '',
       installDir: input.installDir || (input.exePath ? path.dirname(input.exePath) : ''),
       launchArgs: input.launchArgs || '',
+      mainInstanceName: input.mainInstanceName || '主客户端',
+      instances: Array.isArray(input.instances) ? input.instances : [],
       steamAppId: input.steamAppId || null,
       scraped: Boolean(input.scraped),
       description: input.description || '',
@@ -169,6 +217,7 @@ class LibraryStore {
     const current = this.data.games[idx];
     const allowed = [
       'title', 'originalTitle', 'exePath', 'installDir', 'launchArgs',
+      'mainInstanceName', 'instances',
       'steamAppId', 'scraped', 'description', 'releaseDate', 'releaseYear',
       'developers', 'publishers', 'genres', 'metacritic', 'reviewScore',
       'reviewDesc', 'posterPath', 'backdropPath', 'logoPath', 'iconPath',
@@ -218,6 +267,57 @@ class LibraryStore {
     else if (kind === 'backdrop') patch.backdropPath = relPath;
     else if (kind === 'logo') patch.logoPath = relPath;
     return this.updateGame(gameId, patch);
+  }
+
+  addInstance(gameId, input) {
+    const raw = this.getRawGameById(gameId);
+    if (!raw) throw new Error('游戏不存在');
+    const exePath = String(input.exePath || '').trim();
+    if (!exePath) throw new Error('请选择可执行文件路径');
+    const instances = Array.isArray(raw.instances) ? [...raw.instances] : [];
+    const inst = {
+      id: crypto.randomUUID().slice(0, 8),
+      name: String(input.name || '').trim() || `分身 ${instances.length + 2}`,
+      exePath,
+      launchArgs: String(input.launchArgs || '').trim()
+    };
+    instances.push(inst);
+    return this.updateGame(gameId, { instances });
+  }
+
+  updateInstance(gameId, instanceId, input) {
+    const raw = this.getRawGameById(gameId);
+    if (!raw) throw new Error('游戏不存在');
+    if (instanceId === 'main') {
+      const patch = {};
+      if (input.name !== undefined) patch.mainInstanceName = String(input.name || '').trim() || '主客户端';
+      if (input.exePath !== undefined) {
+        patch.exePath = String(input.exePath || '').trim();
+        if (patch.exePath) patch.installDir = path.dirname(patch.exePath);
+      }
+      if (input.launchArgs !== undefined) patch.launchArgs = String(input.launchArgs || '').trim();
+      return this.updateGame(gameId, patch);
+    }
+    const instances = Array.isArray(raw.instances) ? [...raw.instances] : [];
+    const idx = instances.findIndex((i) => i.id === instanceId);
+    if (idx === -1) throw new Error('未找到该多开实例');
+    instances[idx] = {
+      ...instances[idx],
+      name: input.name !== undefined ? String(input.name || '').trim() || instances[idx].name : instances[idx].name,
+      exePath: input.exePath !== undefined ? String(input.exePath || '').trim() : instances[idx].exePath,
+      launchArgs: input.launchArgs !== undefined ? String(input.launchArgs || '').trim() : instances[idx].launchArgs
+    };
+    return this.updateGame(gameId, { instances });
+  }
+
+  deleteInstance(gameId, instanceId) {
+    const raw = this.getRawGameById(gameId);
+    if (!raw) throw new Error('游戏不存在');
+    if (instanceId === 'main') {
+      throw new Error('主客户端不能删除，如需修改请点击编辑');
+    }
+    const instances = (Array.isArray(raw.instances) ? raw.instances : []).filter((i) => i.id !== instanceId);
+    return this.updateGame(gameId, { instances });
   }
 
   getSettings() {

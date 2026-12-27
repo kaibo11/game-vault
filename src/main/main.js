@@ -36,8 +36,17 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow = null;
 let store = null;
-const runningGames = new Map(); // gameId -> { pid, startedAt }
+const runningInstances = new Map(); // `${gameId}::${instanceId}` -> { gameId, instanceId, pid, startedAt }
 let isBatchScraping = false;
+
+function getRunningSnapshot() {
+  const map = {};
+  for (const info of runningInstances.values()) {
+    if (!map[info.gameId]) map[info.gameId] = [];
+    map[info.gameId].push(info.instanceId);
+  }
+  return map;
+}
 
 function sendToRenderer(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -179,7 +188,21 @@ function registerIpcHandlers() {
 
   // Library CRUD
   ipcMain.handle('games:list', () => store.getAllGames());
-  ipcMain.handle('games:running', () => Array.from(runningGames.keys()));
+  ipcMain.handle('games:running', () => getRunningSnapshot());
+
+  // Multi-instance management
+  ipcMain.handle('games:addInstance', (_event, gameId, input) => store.addInstance(gameId, input));
+  ipcMain.handle('games:updateInstance', async (_event, gameId, instanceId, input) => {
+    const updated = store.updateInstance(gameId, instanceId, input);
+    if (updated && instanceId === 'main' && input.exePath) {
+      const iconRel = await extractExeIcon(gameId, input.exePath);
+      if (iconRel) {
+        return store.updateGame(gameId, { iconPath: iconRel, artworkVersion: Date.now() });
+      }
+    }
+    return updated;
+  });
+  ipcMain.handle('games:deleteInstance', (_event, gameId, instanceId) => store.deleteInstance(gameId, instanceId));
 
   ipcMain.handle('games:add', async (_event, input) => {
     const result = store.addGame(input);
@@ -215,18 +238,19 @@ function registerIpcHandlers() {
     return store.copyCustomArtwork(id, filePath, kind);
   });
 
-  // Launch Game (.exe)
-  ipcMain.handle('games:launch', async (_event, id) => {
+  async function launchSingleInstance(id, instanceId = 'main', { allowMinimize = true } = {}) {
     const game = store.getRawGameById(id);
     if (!game) throw new Error('未找到该游戏记录');
-    if (!game.exePath || !fs.existsSync(game.exePath)) {
-      throw new Error(`找不到可执行文件：\n${game.exePath || '（未设置路径）'}`);
+    const profile = store.getLaunchProfile(id, instanceId);
+    if (!profile || !profile.exePath || !fs.existsSync(profile.exePath)) {
+      throw new Error(`找不到可执行文件（${profile?.name || '客户端'}）：\n${profile?.exePath || '（未设置路径）'}`);
     }
 
-    const cwd = path.dirname(game.exePath);
-    const args = parseLaunchArgs(game.launchArgs);
-    const ext = path.extname(game.exePath).toLowerCase();
+    const cwd = path.dirname(profile.exePath);
+    const args = parseLaunchArgs(profile.launchArgs);
+    const ext = path.extname(profile.exePath).toLowerCase();
     const now = Date.now();
+    const runKey = `${id}::${profile.id}`;
 
     const updatedGame = store.updateGame(id, {
       playCount: (game.playCount || 0) + 1,
@@ -237,16 +261,16 @@ function registerIpcHandlers() {
 
     // For .lnk or .bat, use shell.openPath directly
     if (ext === '.lnk' || ext === '.bat') {
-      const openErr = await shell.openPath(game.exePath);
+      const openErr = await shell.openPath(profile.exePath);
       if (openErr) throw new Error(`启动失败: ${openErr}`);
-      if (settings.minimizeOnLaunch && mainWindow) mainWindow.minimize();
-      return { ok: true, game: updatedGame, tracked: false };
+      if (allowMinimize && settings.minimizeOnLaunch && mainWindow) mainWindow.minimize();
+      return { ok: true, game: updatedGame, instanceName: profile.name, tracked: false };
     }
 
     return new Promise((resolve, reject) => {
       let settled = false;
       try {
-        const child = spawn(game.exePath, args, {
+        const child = spawn(profile.exePath, args, {
           cwd,
           detached: false,
           stdio: 'ignore',
@@ -255,32 +279,38 @@ function registerIpcHandlers() {
 
         child.once('spawn', () => {
           settled = true;
-          runningGames.set(id, { pid: child.pid, startedAt: Date.now() });
+          runningInstances.set(runKey, {
+            gameId: id,
+            instanceId: profile.id,
+            pid: child.pid,
+            startedAt: Date.now()
+          });
           sendToRenderer('game:status', {
             gameId: id,
+            instanceId: profile.id,
             running: true,
+            runningMap: getRunningSnapshot(),
             game: updatedGame
           });
-          if (settings.minimizeOnLaunch && mainWindow) {
+          if (allowMinimize && settings.minimizeOnLaunch && mainWindow) {
             mainWindow.minimize();
           }
-          resolve({ ok: true, game: updatedGame, tracked: true });
+          resolve({ ok: true, game: updatedGame, instanceName: profile.name, tracked: true });
         });
 
         child.once('error', async (err) => {
           if (settled) return;
-          // Fallback for Windows UAC-elevated executables (EACCES / EPERM)
           if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'UNKNOWN') {
             try {
-              const openErr = await shell.openPath(game.exePath);
+              const openErr = await shell.openPath(profile.exePath);
               if (openErr) {
                 settled = true;
                 reject(new Error(`启动失败: ${openErr}`));
                 return;
               }
               settled = true;
-              if (settings.minimizeOnLaunch && mainWindow) mainWindow.minimize();
-              resolve({ ok: true, game: updatedGame, tracked: false });
+              if (allowMinimize && settings.minimizeOnLaunch && mainWindow) mainWindow.minimize();
+              resolve({ ok: true, game: updatedGame, instanceName: profile.name, tracked: false });
               return;
             } catch (fallbackErr) {
               settled = true;
@@ -293,8 +323,8 @@ function registerIpcHandlers() {
         });
 
         child.once('exit', () => {
-          const session = runningGames.get(id);
-          runningGames.delete(id);
+          const session = runningInstances.get(runKey);
+          runningInstances.delete(runKey);
           let latest = store.getGameById(id);
           if (session) {
             const elapsedSec = Math.max(0, Math.round((Date.now() - session.startedAt) / 1000));
@@ -307,7 +337,9 @@ function registerIpcHandlers() {
           }
           sendToRenderer('game:status', {
             gameId: id,
+            instanceId: profile.id,
             running: false,
+            runningMap: getRunningSnapshot(),
             game: latest
           });
         });
@@ -315,9 +347,62 @@ function registerIpcHandlers() {
         if (!settled) reject(new Error(`启动失败: ${err.message}`));
       }
     });
+  }
+
+  // Launch Game (.exe) - supports specific instanceId
+  ipcMain.handle('games:launch', async (_event, id, instanceId = 'main') => {
+    return launchSingleInstance(id, instanceId, { allowMinimize: true });
   });
 
-  ipcMain.handle('games:openFolder', (_event, id) => {
+  // Launch ALL instances with stagger delay (for multi-boxing online games!)
+  ipcMain.handle('games:launchAll', async (_event, id, delayMs) => {
+    const game = store.getGameById(id);
+    if (!game) throw new Error('未找到该游戏记录');
+    const profiles = game.launchProfiles || [];
+    if (profiles.length === 0) throw new Error('没有配置启动实例');
+
+    const stagger = Math.max(0, Number(delayMs ?? store.getSettings().multiLaunchDelayMs ?? 1500));
+    const launched = [];
+    const errors = [];
+
+    for (let i = 0; i < profiles.length; i++) {
+      const p = profiles[i];
+      if (!p.exeExists) {
+        errors.push(`${p.name}: 文件缺失`);
+        continue;
+      }
+      try {
+        await launchSingleInstance(id, p.id, { allowMinimize: false });
+        launched.push(p.name);
+      } catch (err) {
+        errors.push(`${p.name}: ${err.message}`);
+      }
+      if (i < profiles.length - 1 && stagger > 0) {
+        await new Promise((r) => setTimeout(r, stagger));
+      }
+    }
+
+    const settings = store.getSettings();
+    if (launched.length > 0 && settings.minimizeOnLaunch && mainWindow) {
+      mainWindow.minimize();
+    }
+
+    return {
+      ok: launched.length > 0,
+      launchedCount: launched.length,
+      total: profiles.length,
+      launched,
+      errors,
+      game: store.getGameById(id)
+    };
+  });
+
+  ipcMain.handle('games:openFolder', (_event, id, instanceId = 'main') => {
+    const profile = store.getLaunchProfile(id, instanceId);
+    if (profile?.exePath && fs.existsSync(profile.exePath)) {
+      shell.showItemInFolder(profile.exePath);
+      return true;
+    }
     const game = store.getRawGameById(id);
     if (!game) return false;
     if (game.exePath && fs.existsSync(game.exePath)) {

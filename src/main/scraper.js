@@ -6,6 +6,30 @@ const REQUEST_HEADERS = {
   'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
 };
 
+// Prefer Electron's net.fetch so requests automatically honor Windows system proxy (e.g. Clash Verge)
+async function smartFetch(url, options = {}, timeoutMs = 18000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('请求超时')), timeoutMs);
+  const opts = { ...options, signal: controller.signal };
+  try {
+    let fetcher = globalThis.fetch;
+    try {
+      const electron = require('electron');
+      if (electron && electron.net && typeof electron.net.fetch === 'function') {
+        fetcher = electron.net.fetch.bind(electron.net);
+      }
+    } catch (_) {}
+    return await fetcher(url, opts);
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error('网络请求超时，请检查网络连接或代理设置后重试');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function stripHtml(html) {
   if (!html) return '';
   return String(html)
@@ -28,25 +52,19 @@ function extractYear(dateStr) {
   return m ? m[0] : '';
 }
 
-async function fetchJson(url, timeoutMs = 12000) {
-  const res = await fetch(url, {
-    headers: REQUEST_HEADERS,
-    signal: AbortSignal.timeout(timeoutMs)
-  });
+async function fetchJson(url, timeoutMs = 18000) {
+  const res = await smartFetch(url, { headers: REQUEST_HEADERS }, timeoutMs);
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} for ${url}`);
   }
   return res.json();
 }
 
-async function downloadImage(urls, destPath, timeoutMs = 15000) {
+async function downloadImage(urls, destPath, timeoutMs = 20000) {
   const list = Array.isArray(urls) ? urls.filter(Boolean) : [urls].filter(Boolean);
   for (const url of list) {
     try {
-      const res = await fetch(url, {
-        headers: REQUEST_HEADERS,
-        signal: AbortSignal.timeout(timeoutMs)
-      });
+      const res = await smartFetch(url, { headers: REQUEST_HEADERS }, timeoutMs);
       if (!res.ok) continue;
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.startsWith('image/')) continue;
@@ -362,33 +380,50 @@ async function searchBangumi(query) {
     } catch (_) {}
   }
 
-  const res = await fetch('https://api.bgm.tv/v0/search/subjects?limit=12', {
-    method: 'POST',
-    headers: { ...BGM_HEADERS, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ keyword: q, filter: { type: [4] } }),
-    signal: AbortSignal.timeout(12000)
-  });
-  if (!res.ok) throw new Error(`Bangumi 搜索失败 (HTTP ${res.status})`);
-  const data = await res.json();
-  const list = Array.isArray(data.data) ? data.data : [];
-  return list.map((item) => {
-    const score = item.rating?.score ? `BGM ${item.rating.score}分` : '';
-    return {
+  // Primary: Bangumi v0 POST search (short 5s timeout); fallback: fast legacy GET search
+  try {
+    const res = await smartFetch(
+      'https://api.bgm.tv/v0/search/subjects?limit=12',
+      {
+        method: 'POST',
+        headers: { ...BGM_HEADERS, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keyword: q, filter: { type: [4] } })
+      },
+      5000
+    );
+    if (!res.ok) throw new Error(`Bangumi 搜索失败 (HTTP ${res.status})`);
+    const data = await res.json();
+    const list = Array.isArray(data.data) ? data.data : [];
+    return list.map((item) => {
+      const score = item.rating?.score ? `BGM ${item.rating.score}分` : '';
+      return {
+        source: 'bangumi',
+        id: item.id,
+        name: item.name_cn || item.name || '',
+        originalName: item.name || '',
+        subInfo: [item.date || '', score].filter(Boolean).join(' · '),
+        thumb: (item.images?.common || item.images?.medium || item.images?.large || '').replace(/^http:\/\//i, 'https://')
+      };
+    });
+  } catch (primaryErr) {
+    const fallbackUrl = `https://api.bgm.tv/search/subject/${encodeURIComponent(q)}?type=4&responseGroup=medium&max_results=12`;
+    const res = await smartFetch(fallbackUrl, { headers: BGM_HEADERS }, 18000);
+    if (!res.ok) throw primaryErr;
+    const data = await res.json();
+    const list = Array.isArray(data.list) ? data.list : [];
+    return list.map((item) => ({
       source: 'bangumi',
       id: item.id,
       name: item.name_cn || item.name || '',
       originalName: item.name || '',
-      subInfo: [item.date || '', score].filter(Boolean).join(' · '),
-      thumb: item.images?.common || item.images?.medium || item.images?.large || ''
-    };
-  });
+      subInfo: item.air_date || `Bangumi #${item.id}`,
+      thumb: (item.images?.common || item.images?.medium || item.images?.large || '').replace(/^http:\/\//i, 'https://')
+    }));
+  }
 }
 
 async function getBangumiDetails(subjectId) {
-  const res = await fetch(`https://api.bgm.tv/v0/subjects/${subjectId}`, {
-    headers: BGM_HEADERS,
-    signal: AbortSignal.timeout(12000)
-  });
+  const res = await smartFetch(`https://api.bgm.tv/v0/subjects/${subjectId}`, { headers: BGM_HEADERS }, 18000);
   if (!res.ok) throw new Error(`未找到 Bangumi 条目 ${subjectId}`);
   const d = await res.json();
 
@@ -468,9 +503,10 @@ async function getYmgalToken() {
   if (ymgalTokenCache.token && Date.now() < ymgalTokenCache.expiresAt - 60000) {
     return ymgalTokenCache.token;
   }
-  const res = await fetch(
+  const res = await smartFetch(
     'https://www.ymgal.games/oauth/token?grant_type=client_credentials&client_id=ymgal&client_secret=luna0327&scope=public',
-    { headers: { 'User-Agent': 'GameVault/1.0' }, signal: AbortSignal.timeout(10000) }
+    { headers: { 'User-Agent': 'GameVault/1.0' } },
+    15000
   );
   if (!res.ok) throw new Error(`YMGal 认证失败 (HTTP ${res.status})`);
   const data = await res.json();
@@ -515,10 +551,11 @@ async function searchYmgal(query) {
   }
 
   const url = `https://www.ymgal.games/open/archive/search-game?mode=list&keyword=${encodeURIComponent(q)}&pageNum=1&pageSize=12`;
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}`, version: '1', 'User-Agent': 'GameVault/1.0' },
-    signal: AbortSignal.timeout(12000)
-  });
+  const res = await smartFetch(
+    url,
+    { headers: { Authorization: `Bearer ${token}`, version: '1', 'User-Agent': 'GameVault/1.0' } },
+    18000
+  );
   if (!res.ok) throw new Error(`YMGal 搜索失败 (HTTP ${res.status})`);
   const data = await res.json();
   const list = data?.data?.result || [];
@@ -535,10 +572,11 @@ async function searchYmgal(query) {
 
 async function getYmgalDetails(gid, fallbackOrgName = '') {
   const token = await getYmgalToken();
-  const res = await fetch(`https://www.ymgal.games/open/archive?gid=${gid}`, {
-    headers: { Authorization: `Bearer ${token}`, version: '1', 'User-Agent': 'GameVault/1.0' },
-    signal: AbortSignal.timeout(12000)
-  });
+  const res = await smartFetch(
+    `https://www.ymgal.games/open/archive?gid=${gid}`,
+    { headers: { Authorization: `Bearer ${token}`, version: '1', 'User-Agent': 'GameVault/1.0' } },
+    18000
+  );
   if (!res.ok) throw new Error(`未找到 YMGal 作品 GA${gid}`);
   const data = await res.json();
   const g = data?.data?.game;
@@ -547,10 +585,11 @@ async function getYmgalDetails(gid, fallbackOrgName = '') {
   let orgName = fallbackOrgName || '';
   if (!orgName && g.developerId) {
     try {
-      const orgRes = await fetch(`https://www.ymgal.games/open/archive?orgId=${g.developerId}`, {
-        headers: { Authorization: `Bearer ${token}`, version: '1', 'User-Agent': 'GameVault/1.0' },
-        signal: AbortSignal.timeout(8000)
-      });
+      const orgRes = await smartFetch(
+        `https://www.ymgal.games/open/archive?orgId=${g.developerId}`,
+        { headers: { Authorization: `Bearer ${token}`, version: '1', 'User-Agent': 'GameVault/1.0' } },
+        10000
+      );
       if (orgRes.ok) {
         const orgData = await orgRes.json();
         orgName = orgData?.data?.org?.chineseName || orgData?.data?.org?.name || '';

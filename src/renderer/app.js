@@ -740,7 +740,8 @@ async function runOnlineSearch() {
       });
     });
   } catch (err) {
-    container.innerHTML = `<div class="muted" style="padding:18px; color:#fda4af;">搜索失败：${escapeHtml(err.message || '网络连接异常')}</div>`;
+    const cleanMsg = String(err.message || '网络连接异常').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+    container.innerHTML = `<div class="muted" style="padding:18px; color:#fda4af;">搜索失败：${escapeHtml(cleanMsg)}</div>`;
   }
 }
 

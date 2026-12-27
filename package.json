@@ -1,0 +1,20 @@
+{
+  "name": "game-vault",
+  "version": "1.0.0",
+  "description": "本机单机游戏海报墙与启动器（支持自动联网刮削与一键启动 EXE）",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "keywords": [
+    "game-launcher",
+    "electron",
+    "scraper",
+    "poster-wall"
+  ],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

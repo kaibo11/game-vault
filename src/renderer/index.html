@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GameVault · 单机游戏海报墙</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Custom Frameless Titlebar -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="brand">
+          <span class="brand-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="6" width="20" height="12" rx="4" />
+              <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span class="brand-name">GameVault</span>
+          <span class="brand-tag">海报墙</span>
+        </div>
+      </div>
+
+      <div class="titlebar-center">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" stroke-linecap="round" />
+          </svg>
+          <input id="searchInput" type="text" placeholder="搜索游戏名、类型或开发商... (Ctrl+K)" autocomplete="off" />
+          <button id="clearSearchBtn" class="icon-btn-tiny hidden" title="清空搜索">✕</button>
+        </div>
+      </div>
+
+      <div class="titlebar-right">
+        <button id="gamepadStatusPill" class="gamepad-status-pill hidden" title="手柄已连接（点击查看键位说明）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="6" width="20" height="12" rx="4" />
+            <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" stroke-linecap="round" />
+          </svg>
+          <span>手柄已连接</span>
+        </button>
+        <button id="btnScanFolder" class="top-action-btn" title="扫描本地游戏目录">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+          </svg>
+          <span>扫描目录</span>
+        </button>
+        <button id="btnAddGame" class="top-action-btn primary-subtle" title="手动添加单个 EXE">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 5v14M5 12h14" stroke-linecap="round" />
+          </svg>
+          <span>添加游戏</span>
+        </button>
+        <button id="btnBatchScrape" class="top-action-btn scrape-btn" title="批量联网刮削未识别的游戏">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" stroke-linejoin="round" />
+          </svg>
+          <span>一键刮削</span>
+          <span id="unscrapedBadge" class="badge hidden">0</span>
+        </button>
+
+        <div class="window-controls">
+          <button id="winMin" class="win-btn" title="最小化">
+            <svg viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <button id="winMax" class="win-btn" title="最大化">
+            <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+          </button>
+          <button id="winClose" class="win-btn close" title="关闭">
+            <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Body -->
+    <div class="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar">
+        <div class="nav-section">
+          <div class="nav-label">我的游戏库</div>
+          <button class="nav-item active" data-filter="all">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>全部游戏</span>
+            <span class="nav-count" id="countAll">0</span>
+          </button>
+          <button class="nav-item" data-filter="recent">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2" stroke-linecap="round"/></svg>
+            <span>最近游玩</span>
+            <span class="nav-count" id="countRecent">0</span>
+          </button>
+          <button class="nav-item" data-filter="favorites">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 20.5l-1.4-1.3C5.4 14.5 2 11.4 2 7.6 2 4.5 4.4 2.2 7.4 2.2c1.7 0 3.4.8 4.6 2.1 1.2-1.3 2.9-2.1 4.6-2.1 3 0 5.4 2.3 5.4 5.4 0 3.8-3.4 6.9-8.6 11.6L12 20.5z"/></svg>
+            <span>我的收藏</span>
+            <span class="nav-count" id="countFavorites">0</span>
+          </button>
+          <button class="nav-item" data-filter="unscraped">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+            <span>待刮削</span>
+            <span class="nav-count" id="countUnscraped">0</span>
+          </button>
+        </div>
+
+        <div class="nav-section genre-section">
+          <div class="nav-label">游戏类型</div>
+          <div id="genreList" class="genre-list">
+            <div class="genre-empty">刮削后自动生成类型</div>
+          </div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="stats-card">
+            <div class="stat-row">
+              <span>收录总数</span>
+              <strong id="statTotalGames">0 款</strong>
+            </div>
+            <div class="stat-row">
+              <span>累计游玩</span>
+              <strong id="statTotalTime">0 分钟</strong>
+            </div>
+          </div>
+          <button id="btnSettings" class="settings-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+            </svg>
+            <span>启动器设置</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Main Stage -->
+      <main class="main-stage" id="mainStage">
+        <!-- Empty State -->
+        <section id="emptyState" class="empty-state hidden">
+          <div class="empty-card">
+            <div class="empty-glow"></div>
+            <div class="empty-icon">
+              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="6" y="12" width="36" height="24" rx="8" />
+                <path d="M14 24h8M18 20v8M31 22h.01M35 26h.01" stroke-linecap="round" stroke-width="2.5" />
+              </svg>
+            </div>
+            <h1>打造你的专属单机游戏海报墙</h1>
+            <p>像电影刮削墙一样管理电脑里的单机游戏：自动识别目录中的 EXE、联网拉取高清竖版海报、背景大图与中文简介，点击即刻进入游戏。</p>
+            <div class="empty-actions">
+              <button id="emptyScanBtn" class="btn btn-primary btn-lg">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                扫描本地游戏目录
+              </button>
+              <button id="emptyAddBtn" class="btn btn-glass btn-lg">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+                手动添加单个 EXE
+              </button>
+            </div>
+            <div class="empty-steps">
+              <div class="step-pill"><span>1</span> 选择游戏目录或 .exe</div>
+              <div class="step-pill"><span>2</span> 自动刮削高清海报与简介</div>
+              <div class="step-pill"><span>3</span> 双击海报或点击播放即刻启动</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Library Content -->
+        <div id="libraryView" class="library-view">
+          <!-- Hero Spotlight Banner -->
+          <section id="heroBanner" class="hero-banner hidden">
+            <div class="hero-backdrop" id="heroBackdrop"></div>
+            <div class="hero-vignette"></div>
+            <div class="hero-content">
+              <div class="hero-meta-top">
+                <span class="hero-pill">精选推荐</span>
+                <span id="heroYear" class="hero-year"></span>
+                <span id="heroRating" class="hero-rating hidden"></span>
+              </div>
+              <div id="heroTitleWrap" class="hero-title-wrap">
+                <img id="heroLogo" class="hero-logo hidden" alt="" />
+                <h1 id="heroTitle" class="hero-title"></h1>
+              </div>
+              <div id="heroGenres" class="hero-genres"></div>
+              <p id="heroDesc" class="hero-desc"></p>
+              <div class="hero-actions">
+                <button id="heroLaunchBtn" class="btn btn-play btn-lg">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+                  <span id="heroLaunchText">立即启动</span>
+                </button>
+                <button id="heroDetailBtn" class="btn btn-glass btn-lg">查看详情</button>
+                <button id="heroNextBtn" class="btn btn-icon-glass" title="切换下一款精选">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Toolbar -->
+          <section class="library-toolbar">
+            <div class="toolbar-left">
+              <h2 id="sectionTitle">全部游戏</h2>
+              <span id="sectionCount" class="section-count">0</span>
+            </div>
+            <div class="toolbar-right">
+              <div class="control-group">
+                <label for="sortSelect">排序</label>
+                <select id="sortSelect" class="select-dark">
+                  <option value="addedAt">最近添加</option>
+                  <option value="lastPlayedAt">最近游玩</option>
+                  <option value="title">按名称</option>
+                  <option value="rating">按好评率</option>
+                  <option value="playTimeSeconds">按游玩时长</option>
+                </select>
+              </div>
+              <div class="control-group size-control">
+                <label for="posterScaleSlider">海报尺寸</label>
+                <input id="posterScaleSlider" type="range" min="0.8" max="1.35" step="0.05" value="1" />
+              </div>
+              <div class="view-toggle">
+                <button id="viewGridBtn" class="view-btn active" title="海报墙模式">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+                </button>
+                <button id="viewListBtn" class="view-btn" title="列表模式">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" stroke-linecap="round"/></svg>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Poster Wall / List Container -->
+          <section id="gamesContainer" class="poster-grid"></section>
+          <div id="noMatchState" class="no-match hidden">
+            <p>没有找到符合条件的游戏</p>
+            <button id="resetFilterBtn" class="btn btn-glass">重置筛选</button>
+          </div>
+        </div>
+
+        <!-- Cinematic Detail View Overlay -->
+        <section id="detailOverlay" class="detail-overlay hidden">
+          <div class="detail-backdrop-wrap">
+            <div id="detailBackdrop" class="detail-backdrop"></div>
+            <div class="detail-backdrop-fade"></div>
+          </div>
+
+          <div class="detail-scroll">
+            <div class="detail-topbar">
+              <button id="detailBackBtn" class="btn btn-glass">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                返回海报墙
+              </button>
+              <div class="detail-topbar-actions">
+                <button id="detailOpenFolderBtn" class="btn btn-glass" title="在资源管理器中定位 EXE">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                  打开目录
+                </button>
+                <button id="detailScrapeBtn" class="btn btn-glass">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+                  刮削 / 重新识别
+                </button>
+                <button id="detailEditBtn" class="btn btn-glass">编辑信息</button>
+                <button id="detailDeleteBtn" class="btn btn-danger-subtle">移除</button>
+              </div>
+            </div>
+
+            <div class="detail-hero">
+              <div class="detail-poster-col">
+                <div class="detail-poster-card" id="detailPosterWrap">
+                  <img id="detailPosterImg" alt="" />
+                  <div id="detailPosterFallback" class="poster-fallback hidden"></div>
+                  <button id="detailReplacePosterBtn" class="poster-replace-btn" title="更换本地竖版海报">更换海报</button>
+                </div>
+              </div>
+
+              <div class="detail-info-col">
+                <div class="detail-title-row">
+                  <h1 id="detailTitle"></h1>
+                  <span id="detailRunningPill" class="running-pill hidden">● 运行中</span>
+                </div>
+                <div id="detailMetaLine" class="detail-meta-line"></div>
+                <div id="detailRatings" class="detail-ratings"></div>
+                <div id="detailGenres" class="detail-genres"></div>
+
+                <div class="detail-cta-row">
+                  <button id="detailLaunchBtn" class="btn btn-play btn-xl">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+                    <span id="detailLaunchText">开始游戏</span>
+                  </button>
+                  <button id="detailFavBtn" class="btn btn-glass btn-xl fav-toggle-btn" title="收藏/取消收藏">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20.5l-1.4-1.3C5.4 14.5 2 11.4 2 7.6 2 4.5 4.4 2.2 7.4 2.2c1.7 0 3.4.8 4.6 2.1 1.2-1.3 2.9-2.1 4.6-2.1 3 0 5.4 2.3 5.4 5.4 0 3.8-3.4 6.9-8.6 11.6L12 20.5z"/></svg>
+                    <span id="detailFavText">收藏</span>
+                  </button>
+                  <button id="detailReplaceBackdropBtn" class="btn btn-glass btn-xl" title="更换背景大图">更换背景</button>
+                </div>
+
+                <div class="detail-stats-grid">
+                  <div class="detail-stat-box">
+                    <span class="label">累计游玩</span>
+                    <strong id="detailPlayTime">0 分钟</strong>
+                  </div>
+                  <div class="detail-stat-box">
+                    <span class="label">启动次数</span>
+                    <strong id="detailPlayCount">0 次</strong>
+                  </div>
+                  <div class="detail-stat-box">
+                    <span class="label">上次游玩</span>
+                    <strong id="detailLastPlayed">从未游玩</strong>
+                  </div>
+                  <div class="detail-stat-box">
+                    <span class="label">发售日期</span>
+                    <strong id="detailReleaseDate">—</strong>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="detail-body">
+              <div class="detail-block">
+                <h3>游戏简介</h3>
+                <p id="detailDesc" class="detail-desc"></p>
+              </div>
+
+              <div class="detail-block" id="detailShotsBlock">
+                <h3>精彩截图</h3>
+                <div id="detailShots" class="shots-grid"></div>
+              </div>
+
+              <div class="detail-block">
+                <h3>启动路径与文件信息</h3>
+                <div class="exe-info-card">
+                  <div class="exe-path-row">
+                    <span class="exe-badge" id="detailExeStatus">EXE 就绪</span>
+                    <code id="detailExePath"></code>
+                  </div>
+                  <div id="detailArgsRow" class="exe-args-row hidden">
+                    <span>启动参数：</span>
+                    <code id="detailLaunchArgs"></code>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal: Add / Edit Game -->
+  <div id="gameModal" class="modal-backdrop hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="gameModalTitle">添加游戏</h3>
+        <button class="modal-close" data-close="gameModal">✕</button>
+      </div>
+      <form id="gameForm" class="modal-body">
+        <input type="hidden" id="formGameId" />
+        <div class="form-group">
+          <label>启动程序 (.exe / .bat / .lnk) *</label>
+          <div class="input-with-btn">
+            <input id="formExePath" type="text" placeholder="选择游戏主程序 .exe 路径" required />
+            <button type="button" id="btnPickExe" class="btn btn-glass">浏览...</button>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>游戏名称 *</label>
+            <input id="formTitle" type="text" placeholder="例如：黑神话：悟空 / Elden Ring" required />
+          </div>
+          <div class="form-group">
+            <label>启动参数（可选）</label>
+            <input id="formLaunchArgs" type="text" placeholder="如 -dx11 -windowed" />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>开发商（可选）</label>
+            <input id="formDevelopers" type="text" placeholder="例如：Game Science" />
+          </div>
+          <div class="form-group">
+            <label>发售日期（可选）</label>
+            <input id="formReleaseDate" type="text" placeholder="例如：2024年8月20日" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label>类型标签（用逗号分隔）</label>
+          <input id="formGenres" type="text" placeholder="动作, 角色扮演, 冒险" />
+        </div>
+        <div class="form-group">
+          <label>游戏简介</label>
+          <textarea id="formDesc" rows="3" placeholder="留空可在添加后自动联网刮削中文简介..."></textarea>
+        </div>
+
+        <div id="addAutoScrapeWrap" class="checkbox-row">
+          <label class="checkbox-label">
+            <input id="formAutoScrape" type="checkbox" checked />
+            <span>添加后立即通过 Steam 自动联网刮削海报、背景大图与中文简介</span>
+          </label>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-glass" data-close="gameModal">取消</button>
+          <button type="submit" class="btn btn-primary" id="gameFormSubmit">保存游戏</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Scan Directory -->
+  <div id="scanModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3>扫描本地游戏目录</h3>
+        <button class="modal-close" data-close="scanModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="scan-top-bar">
+          <div class="input-with-btn">
+            <input id="scanFolderInput" type="text" readonly placeholder="请选择存放多个单机游戏的根目录（如 D:\Games）" />
+            <button type="button" id="btnChooseScanDir" class="btn btn-primary">选择目录</button>
+          </div>
+        </div>
+
+        <div id="scanStatusText" class="scan-status">选择目录后，会自动识别每个游戏子文件夹中的主 EXE（自动跳过卸载/运行库程序）。</div>
+
+        <div id="scanResultsWrap" class="scan-results hidden">
+          <div class="scan-select-bar">
+            <label class="checkbox-label">
+              <input id="scanSelectAll" type="checkbox" checked />
+              <span>全选新发现的游戏</span>
+            </label>
+            <span id="scanCountInfo" class="muted"></span>
+          </div>
+          <div id="scanList" class="scan-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer between">
+        <label class="checkbox-label">
+          <input id="scanAutoScrape" type="checkbox" checked />
+          <span>导入后自动联网刮削海报与简介</span>
+        </label>
+        <div class="footer-btns">
+          <button type="button" class="btn btn-glass" data-close="scanModal">取消</button>
+          <button type="button" id="btnImportScanned" class="btn btn-primary" disabled>导入选中游戏</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Steam Scraper / Re-Match & JSON Import -->
+  <div id="scrapeModal" class="modal-backdrop hidden">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <h3>刮削与元数据导入</h3>
+        <button class="modal-close" data-close="scrapeModal">✕</button>
+      </div>
+      <div class="modal-tabs">
+        <button type="button" class="modal-tab active" data-scrape-tab="steam">联网刮削搜索</button>
+        <button type="button" class="modal-tab" data-scrape-tab="json">JSON 一键导入（自定义）</button>
+      </div>
+      <div class="modal-body">
+        <!-- Tab 1: Multi-Source Online Search -->
+        <div id="scrapeTabSteam" class="scrape-tab-panel">
+          <div class="source-pills" id="scrapeSourcePills">
+            <button type="button" class="source-pill active" data-source="steam">
+              <strong>Steam</strong><span>PC 单机首选</span>
+            </button>
+            <button type="button" class="source-pill" data-source="bangumi">
+              <strong>Bangumi</strong><span>中文综合 / 手游 / 主机</span>
+            </button>
+            <button type="button" class="source-pill" data-source="ymgal">
+              <strong>YMGal</strong><span>月幕 Galgame</span>
+            </button>
+          </div>
+          <div class="scrape-search-bar">
+            <input id="scrapeQueryInput" type="text" placeholder="输入游戏名、Steam AppID（如 2358720）或商店链接，回车搜索..." />
+            <button id="btnRunScrapeSearch" class="btn btn-primary">搜索</button>
+          </div>
+          <div id="scrapeHint" class="scan-status">提示：Steam 搜不到网游/手游/冷门游戏时，点上方切换到「Bangumi」或「YMGal」可直接中文搜索！</div>
+          <div id="scrapeResults" class="scrape-results"></div>
+        </div>
+
+        <!-- Tab 2: JSON Import -->
+        <div id="scrapeTabJson" class="scrape-tab-panel hidden">
+          <div class="json-toolbar">
+            <button type="button" id="btnPickJsonFile" class="btn btn-glass">选择 .json 文件</button>
+            <button type="button" id="btnCopyAiPrompt" class="btn btn-glass">复制 AI 生成提示词</button>
+            <button type="button" id="btnExportCurJson" class="btn btn-glass">导出当前 JSON</button>
+          </div>
+          <div class="scan-status">支持直接粘贴 AI 生成的 JSON（自动识别 ```json 代码块），或选择本地 .json 文件。网络图片链接与本地图片路径均会自动拉取缓存！</div>
+          <textarea id="scrapeJsonInput" class="json-editor" rows="13" spellcheck="false" placeholder='{
+  "title": "梦幻模拟战",
+  "originalTitle": "Langrisser Mobile",
+  "releaseDate": "2018年8月2日",
+  "developers": ["紫龙游戏 (Black Jack Studio)"],
+  "publishers": ["紫龙游戏"],
+  "genres": ["战棋", "策略", "角色扮演"],
+  "reviewScore": 92,
+  "reviewDesc": "经典战棋",
+  "description": "游戏简介...",
+  "posterUrl": "https://... 或本地图片路径",
+  "backdropUrl": "https://... 或本地图片路径",
+  "screenshotUrls": ["https://..."]
+}'></textarea>
+          <div class="json-apply-bar">
+            <span id="jsonStatusMsg" class="muted"></span>
+            <button type="button" id="btnApplyJsonScrape" class="btn btn-primary">一键应用 JSON 刮削</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Settings -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3>启动器设置</h3>
+        <button class="modal-close" data-close="settingsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-item">
+          <div>
+            <strong>默认自动刮削数据源</strong>
+            <p class="muted">批量刮削或添加游戏自动刮削时优先使用的中文数据源（未命中会自动回退其他源）。</p>
+          </div>
+          <select id="settingDefaultSource" class="select-dark">
+            <option value="steam">Steam 优先（自动回退 Bangumi）</option>
+            <option value="bangumi">Bangumi 优先（中文综合/手游/主机）</option>
+            <option value="ymgal">YMGal 优先（月幕 Galgame）</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <div>
+            <strong>启动游戏后自动最小化窗口</strong>
+            <p class="muted">点击开始游戏启动 EXE 后，自动将海报墙最小化到任务栏。</p>
+          </div>
+          <label class="switch">
+            <input id="settingMinOnLaunch" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-item">
+          <div>
+            <strong>手柄按键说明（Xbox / PlayStation / Switch / 国产 XInput）</strong>
+            <p class="muted">
+              • 十字键 / 左摇杆：在海报墙与界面按钮间移动焦点<br/>
+              • A（✕）：打开详情页 / 确认按钮（详情页默认选中「开始游戏」）<br/>
+              • X（□）：海报墙直接一键启动游戏 EXE；详情页收藏<br/>
+              • Y（△）：海报墙快捷收藏；详情页打开刮削弹窗<br/>
+              • B（○）：返回上一级 / 关闭弹窗<br/>
+              • LB / RB：快捷切换左侧游戏库分类与类型<br/>
+              • 右摇杆 / LT / RT：平滑滚动页面；Start 键直接启动游戏<br/>
+              • 安全保护：窗口失去焦点（进入游戏后）自动暂停手柄响应，防误触
+            </p>
+          </div>
+        </div>
+        <div class="setting-item">
+          <div>
+            <strong>键鼠快捷操作提示</strong>
+            <p class="muted">• 单击海报：打开影院级详情页（简介、截图、评分、路径）<br/>• 双击海报 / 点击悬浮播放键：直接启动游戏 EXE<br/>• 快捷键 Ctrl+K：快速定位搜索框</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close="settingsModal">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Screenshot Lightbox -->
+  <div id="lightbox" class="lightbox hidden">
+    <button id="lightboxClose" class="lightbox-close">✕</button>
+    <img id="lightboxImg" alt="游戏截图预览" />
+  </div>
+
+  <!-- Floating Batch Scrape Progress -->
+  <div id="scrapeProgressBar" class="scrape-progress hidden">
+    <div class="progress-head">
+      <span class="spinner"></span>
+      <span id="scrapeProgressTitle">正在联网刮削...</span>
+      <span id="scrapeProgressCount" class="muted">0/0</span>
+    </div>
+    <div class="progress-track">
+      <div id="scrapeProgressFill" class="progress-fill"></div>
+    </div>
+  </div>
+
+  <!-- Floating Gamepad Button Legend HUD -->
+  <div id="gamepadHud" class="gamepad-hud hidden"></div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="app.js"></script>
+  <script src="gamepad.js"></script>
+</body>
+</html>

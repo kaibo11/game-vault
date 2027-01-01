@@ -1,156 +1,93 @@
 const { spawn } = require('child_process');
+const { createInterface } = require('readline');
+const fs = require('fs');
+const path = require('path');
 
-// Standard XInput button bitmasks (xinput1_4.dll)
-// START = 0x0010, BACK = 0x0020, LB = 0x0100, RB = 0x0200
 const COMBO_MASKS = {
   back_start: 0x0010 | 0x0020,
   lb_rb_start: 0x0100 | 0x0200 | 0x0010,
   lb_rb_back: 0x0100 | 0x0200 | 0x0020
 };
 
-function buildWatcherScript(mask, holdMs = 450, pollMs = 80) {
-  return `
-$ErrorActionPreference = 'SilentlyContinue'
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public static class XInputNative {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct XINPUT_GAMEPAD {
-    public ushort wButtons;
-    public byte bLeftTrigger;
-    public byte bRightTrigger;
-    public short sThumbLX;
-    public short sThumbLY;
-    public short sThumbRX;
-    public short sThumbRY;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  public struct XINPUT_STATE {
-    public uint dwPacketNumber;
-    public XINPUT_GAMEPAD Gamepad;
-  }
-  [DllImport("xinput1_4.dll")]
-  public static extern uint XInputGetState(uint dwUserIndex, out XINPUT_STATE pState);
-}
-"@
-$mask = [uint16]${mask}
-$holdMs = ${holdMs}
-$pollMs = ${pollMs}
-$st = New-Object XInputNative+XINPUT_STATE
-$holdStart = $null
-$fired = $false
-[Console]::Out.WriteLine("READY")
-[Console]::Out.Flush()
-
-while ($true) {
-  $comboDown = $false
-  for ($i = 0; $i -lt 4; $i++) {
-    if ([XInputNative]::XInputGetState([uint32]$i, [ref]$st) -eq 0) {
-      if (($st.Gamepad.wButtons -band $mask) -eq $mask) {
-        $comboDown = $true
-        break
-      }
-    }
-  }
-  if ($comboDown) {
-    if ($null -eq $holdStart) {
-      $holdStart = [Environment]::TickCount
-      $fired = $false
-    } elseif (-not $fired) {
-      $elapsed = [Environment]::TickCount - $holdStart
-      if ($elapsed -ge $holdMs) {
-        $fired = $true
-        [Console]::Out.WriteLine("SUMMON")
-        [Console]::Out.Flush()
-      }
-    }
-  } else {
-    $holdStart = $null
-    $fired = $false
-  }
-  Start-Sleep -Milliseconds $pollMs
-}
-`;
-}
-
 class GamepadHotkeyWatcher {
-  constructor(onSummon) {
+  constructor(onSummon, onMenuInput) {
+    this.onMenuInput = onMenuInput;
+    this.menuId = 0;
     this.onSummon = onSummon;
     this.child = null;
-    this.currentCombo = 'off';
-    this.stopped = false;
     this.restartTimer = null;
   }
 
-  start(combo = 'back_start') {
-    if (process.platform !== 'win32') return;
+  start({ gamepadSummonCombo = 'back_start', gamepadGuideEnabled = true }) {
     this.stop();
-    this.currentCombo = combo;
-    if (!combo || combo === 'off' || !COMBO_MASKS[combo]) return;
+    if (process.platform !== 'win32') return;
+    const mask = Number(COMBO_MASKS[gamepadSummonCombo]) || 0;
+    if (!mask && !gamepadGuideEnabled) return;
 
-    this.stopped = false;
-    this._spawnWatcher(COMBO_MASKS[combo]);
+    const source = fs.readFileSync(path.join(__dirname, 'GamepadWatcher.cs'), 'utf8');
+    const script = `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+${source}
+'@
+[GamepadWatcher]::Run(${mask}, ${gamepadGuideEnabled ? '$true' : '$false'}, ${process.pid})
+`;
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const launch = () => {
+      const child = spawn('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded
+      ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      this.child = child;
+      child.stdin.on('error', () => this.finishResume?.(false));
+      if (this.menuId) this.setMenu(this.menuId);
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        if (this.child !== child) return;
+        if (line === 'NO_GUIDE') console.warn('[Gamepad] Guide unavailable, using standard XInput');
+        const [event, pid, x, y] = line.split(' ');
+        if (event === 'NAV' && this.menuId && Number(pid) === this.menuId) this.onMenuInput?.(x, this.menuId);
+        if (event === 'TOGGLE') this.onSummon(true, Number(pid), { x: Number(x), y: Number(y) });
+        if (event === 'SUMMON') this.onSummon(false);
+        if (event === 'FOCUS') this.finishResume?.(x === '1', Number(pid));
+      });
+      let error = '';
+      child.stderr.on('data', (chunk) => { error = (error + chunk).slice(-1500); });
+      child.on('error', (err) => { error = err.message; });
+      child.on('close', (code) => {
+        // A replaced watcher must never restart or consume input.
+        if (this.child !== child) return;
+        this.child = null;
+        if (this.menuId < 0) this.onMenuInput?.('Disconnected', this.menuId);
+        console.warn('[Gamepad] Watcher exited:', code, error);
+        this.restartTimer = setTimeout(launch, 5000);
+      });
+    };
+    launch();
   }
 
-  _spawnWatcher(mask) {
-    if (this.stopped) return;
-    const script = buildWatcherScript(mask, 450, 80);
-    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  setMenu(id) {
+    this.menuId = id;
+    if (this.child?.stdin.writable) this.child.stdin.write('MENU ' + id + '\n');
+  }
 
-    try {
-      const child = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
-        {
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsHide: true
-        }
-      );
-      this.child = child;
-
-      let buf = '';
-      child.stdout.on('data', (chunk) => {
-        buf += chunk.toString('utf8');
-        let idx;
-        while ((idx = buf.indexOf('\n')) !== -1) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 1);
-          if (line === 'SUMMON' && typeof this.onSummon === 'function') {
-            this.onSummon();
-          }
-        }
-      });
-
-      child.on('exit', () => {
-        if (this.child === child) this.child = null;
-        if (!this.stopped && this.currentCombo !== 'off') {
-          this.restartTimer = setTimeout(() => {
-            if (!this.stopped && COMBO_MASKS[this.currentCombo]) {
-              this._spawnWatcher(COMBO_MASKS[this.currentCombo]);
-            }
-          }, 5000);
-        }
-      });
-
-      child.on('error', () => {
-        if (this.child === child) this.child = null;
-      });
-    } catch (err) {
-      console.warn('[GamepadHotkey] Failed to start XInput watcher:', err.message);
-    }
+  resume(pid) {
+    if (!this.child?.stdin.writable || this.finishResume) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => this.finishResume(false), 1200);
+      this.finishResume = (ok, returnedPid = pid) => {
+        if (pid !== returnedPid) return;
+        clearTimeout(timeout);
+        this.finishResume = null;
+        resolve(ok);
+      };
+      this.child.stdin.write(String(pid) + '\n');
+    });
   }
 
   stop() {
-    this.stopped = true;
-    if (this.restartTimer) {
-      clearTimeout(this.restartTimer);
-      this.restartTimer = null;
-    }
+    this.finishResume?.(false);
+    clearTimeout(this.restartTimer);
     if (this.child) {
-      try {
-        this.child.kill();
-      } catch (_) {}
+      this.child.kill();
       this.child = null;
     }
   }

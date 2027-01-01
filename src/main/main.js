@@ -20,6 +20,9 @@ const {
   pushScrapedToCloud,
   pullMatchingFromCloud
 } = require('./cloudSync');
+const { Updater } = require('./updater');
+const { PlayMenu } = require('./playMenu');
+const { getLoginMode, setLoginMode } = require('./login');
 const { GamepadHotkeyWatcher } = require('./gamepadHotkey');
 
 // Register privileged media:// scheme for local cached artwork
@@ -40,8 +43,30 @@ let tray = null;
 let hotkeyWatcher = null;
 let isQuitting = false;
 let store = null;
-const runningInstances = new Map(); // `${gameId}::${instanceId}` -> { gameId, instanceId, pid, startedAt }
+const runningInstances = new Map(); // PID -> tracked game session
+let playMenu;
+let pendingLaunches = 0;
+let returnTimer;
+let returnPending = false;
+const loginTray = process.argv.includes('gamevault-login-tray');
+const loginFullscreen = process.argv.includes('gamevault-login-fullscreen');
 let isBatchScraping = false;
+let updater;
+let backgroundTasks = 0;
+let gameLaunched = false;
+let rendererStarted = false;
+
+function updateBusy() {
+  return Boolean(isQuitting || pendingLaunches || runningInstances.size || isBatchScraping || backgroundTasks);
+}
+
+function handleTask(channel, handler) {
+  ipcMain.handle(channel, async (...args) => {
+    backgroundTasks++;
+    try { return await handler(...args); }
+    finally { backgroundTasks--; }
+  });
+}
 
 // Ensure single instance: launching a second time focuses the existing window
 const gotSingleLock = app.requestSingleInstanceLock();
@@ -53,7 +78,45 @@ if (!gotSingleLock) {
   });
 }
 
+let libraryGeneration = 0;
+
+function suspendLibraryInput() {
+  if (hotkeyWatcher?.menuId < 0) {
+    hotkeyWatcher.setMenu(0);
+    sendToRenderer('library:input', 'Disconnected');
+  }
+}
+
+function restoreLibraryInput() {
+  if (!mainWindow?.isVisible() || mainWindow.isMinimized() || playMenu?.win?.isVisible()) return;
+  mainWindow.webContents.focus();
+  if (!hotkeyWatcher?.child) return;
+  const id = --libraryGeneration;
+  hotkeyWatcher.setMenu(id);
+  // Fullscreen teardown on another monitor can briefly retain foreground ownership.
+  setTimeout(() => {
+    if (hotkeyWatcher.menuId !== id || !mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isFocused()) mainWindow.focus();
+    mainWindow.webContents.focus();
+  }, 150);
+}
+
+function routeControllerInput(key, id) {
+  if (id > 0) return playMenu.navigate(key);
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() ||
+      mainWindow.isMinimized() || playMenu.win?.isVisible()) return;
+  if (!mainWindow.isFocused() && !['Connected', 'Disconnected'].includes(key)) {
+    // Only a freshly summoned window can reach this branch. Blur deactivates the route.
+    if (!key.startsWith('Arrow')) return;
+    mainWindow.focus();
+    mainWindow.webContents.focus();
+    if (!mainWindow.isFocused()) return;
+  }
+  sendToRenderer('library:input', key);
+}
+
 function bringWindowToFront(fromGamepad = false) {
+  playMenu?.hide();
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
@@ -73,29 +136,46 @@ function bringWindowToFront(fromGamepad = false) {
     mainWindow.focus();
   }
   if (fromGamepad) {
+    restoreLibraryInput();
     sendToRenderer('window:summoned', { source: 'gamepad' });
   }
 }
 
-function createTrayIcon() {
-  // Crisp 16x16 indigo-blue gamepad badge PNG encoded inline (zero external asset dependency)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4b83ff"/><stop offset="100%" stop-color="#8358ff"/></linearGradient></defs>
-    <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#g)"/>
-    <rect x="6" y="10" width="20" height="12" rx="5" fill="none" stroke="#fff" stroke-width="2.2"/>
-    <path d="M10 16h4M12 14v4" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
-    <circle cx="20" cy="15" r="1.3" fill="#fff"/>
-    <circle cx="22.5" cy="17.5" r="1.3" fill="#fff"/>
-  </svg>`;
-  const img = nativeImage.createFromDataURL('data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64'));
-  return img.resize({ width: 16, height: 16 });
+async function resumeGame(pid) {
+  if (await hotkeyWatcher.resume(pid)) return true;
+  // A background watcher may lack foreground rights. Try from the focused menu.
+  if (!playMenu.win?.isFocused() || !runningInstances.has(pid) || !Number.isSafeInteger(pid)) return false;
+  return new Promise(resolve => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '(New-Object -ComObject WScript.Shell).AppActivate([int]' + pid + ')'
+    ], { windowsHide: true, timeout: 1800 }, (err, result) => resolve(!err && result.trim() === 'True'));
+  });
 }
+
+function handleGamepadHotkey(toggle, pid, point) {
+  if (isQuitting || !mainWindow || mainWindow.isDestroyed()) return;
+  if (toggle && runningInstances.size) {
+    suspendLibraryInput();
+    playMenu.toggle(pid, point);
+    return;
+  }
+  if (toggle && mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()) {
+    if (tray) mainWindow.hide();
+    else mainWindow.minimize();
+    return;
+  }
+  bringWindowToFront(true);
+}
+
+const iconPath = path.join(__dirname, 'gamevault.png');
 
 function setupTray() {
   if (tray) return;
   try {
-    tray = new Tray(createTrayIcon());
-    tray.setToolTip('GameVault · 单机游戏海报墙（双击显示 / 手柄组合键呼出）');
+    const icon = nativeImage.createFromPath(iconPath);
+    if (icon.isEmpty()) throw new Error('Cannot load ' + iconPath);
+    tray = new Tray(icon.resize({ width: 32, height: 32, quality: 'best' }));
+    tray.setToolTip('GameVault · 单机游戏海报墙（单击显示 / 右键菜单）');
     const menu = Menu.buildFromTemplate([
       { label: '显示 GameVault 前台', click: () => bringWindowToFront(false) },
       { type: 'separator' },
@@ -119,7 +199,7 @@ function getRunningSnapshot() {
   const map = {};
   for (const info of runningInstances.values()) {
     if (!map[info.gameId]) map[info.gameId] = [];
-    map[info.gameId].push(info.instanceId);
+    if (!map[info.gameId].includes(info.instanceId)) map[info.gameId].push(info.instanceId);
   }
   return map;
 }
@@ -147,18 +227,58 @@ const PROTECTED_EXE_NAMES = new Set([
   'conhost.exe', 'svchost.exe', 'system', 'winlogon.exe', 'csrss.exe', 'electron.exe', 'gamevault.exe'
 ]);
 
-function recordSessionPlaytimeAndClear(runKey) {
-  const session = runningInstances.get(runKey);
-  if (!session) return null;
-  runningInstances.delete(runKey);
-  const elapsedSec = Math.max(0, Math.round((Date.now() - session.startedAt) / 1000));
-  const raw = store.getRawGameById(session.gameId);
-  if (raw && elapsedSec >= 3) {
-    return store.updateGame(session.gameId, {
-      playTimeSeconds: (raw.playTimeSeconds || 0) + elapsedSec
-    });
+function showLibrary() {
+  bringWindowToFront();
+  restoreLibraryInput();
+  sendToRenderer('window:summoned', { source: 'library' });
+  return true;
+}
+
+function scheduleReturn() {
+  clearTimeout(returnTimer);
+  if (!returnPending || pendingLaunches || runningInstances.size || isQuitting) return;
+  returnTimer = setTimeout(() => {
+    if (pendingLaunches || runningInstances.size || isQuitting) return;
+    returnPending = false;
+    if (store.getSettings().autoReturn) showLibrary();
+  }, 350);
+}
+
+function finishSession(pid) {
+  const session = runningInstances.get(pid);
+  if (!session) return;
+  runningInstances.delete(pid);
+  const { gameId, instanceId, startedAt } = session;
+  const elapsedSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
+  const raw = store.getRawGameById(gameId);
+  const game = raw && elapsedSec >= 3
+    ? store.updateGame(gameId, { playTimeSeconds: (raw.playTimeSeconds || 0) + elapsedSec })
+    : store.getGameById(gameId);
+  const runningMap = getRunningSnapshot();
+  sendToRenderer('game:status', {
+    gameId, instanceId, running: Boolean(runningMap[gameId]?.includes(instanceId)), runningMap, game
+  });
+  playMenu.refresh();
+  returnPending = !runningInstances.size;
+  scheduleReturn();
+}
+
+async function stopPid(pid) {
+  if (!runningInstances.has(pid)) return false;
+  const result = await runTaskkill(['/PID', String(pid), '/T', '/F']);
+  // The child exit event is the sole authority for playtime and auto-return.
+  return result.ok || !runningInstances.has(pid);
+}
+
+async function whileLaunching(fn) {
+  gameLaunched = true;
+  pendingLaunches++;
+  try {
+    return await fn();
+  } finally {
+    pendingLaunches--;
+    scheduleReturn();
   }
-  return store.getGameById(session.gameId);
 }
 
 function parseLaunchArgs(argsStr) {
@@ -190,7 +310,9 @@ function createWindow() {
     height: 860,
     minWidth: 1024,
     minHeight: 680,
+    fullscreen: loginFullscreen,
     frame: false,
+    icon: iconPath,
     backgroundColor: '#090b10',
     show: false,
     webPreferences: {
@@ -204,15 +326,20 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
 
   mainWindow.once('ready-to-show', () => {
-    mainWindow.show();
+    if (loginFullscreen) sendToRenderer('window:state', { fullscreen: true });
+    if (!loginTray || !tray) mainWindow.show();
   });
+  mainWindow.on('enter-full-screen', () => sendToRenderer('window:state', { fullscreen: true }));
+  mainWindow.on('leave-full-screen', () => sendToRenderer('window:state', { fullscreen: false }));
+  for (const event of ['blur', 'hide', 'minimize']) mainWindow.on(event, suspendLibraryInput);
+  mainWindow.on('closed', () => { playMenu?.win?.destroy(); });
 
   mainWindow.on('maximize', () => sendToRenderer('window:state', { maximized: true }));
   mainWindow.on('unmaximize', () => sendToRenderer('window:state', { maximized: false }));
 
   mainWindow.on('close', (event) => {
     const settings = store?.getSettings?.() || {};
-    if (!isQuitting && settings.minimizeToTrayOnClose) {
+    if (!isQuitting && tray && settings.minimizeToTrayOnClose) {
       event.preventDefault();
       mainWindow.hide();
     }
@@ -220,6 +347,27 @@ function createWindow() {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('updates:status', () => updater?.status || {
+    version: app.getVersion(), phase: 'disabled', message: '当前运行环境不启用更新'
+  });
+  ipcMain.handle('updates:check', () => updater?.check());
+  ipcMain.handle('updates:restart', (event, manual) => {
+    if (!updater || event.sender !== mainWindow.webContents || updateBusy()) return false;
+    if (!manual && (gameLaunched || !store.getSettings().autoUpdate)) return false;
+    return updater.restart();
+  });
+  ipcMain.on('updates:started', event => {
+    if (rendererStarted || event.sender !== mainWindow.webContents) return;
+    rendererStarted = true;
+    updater?.started();
+  });
+  ipcMain.handle('login:get', getLoginMode);
+  ipcMain.handle('login:set', (_, mode) => setLoginMode(mode));
+  ipcMain.handle('window:fullscreen', (_, enabled) => {
+    if (typeof enabled === 'boolean') mainWindow.setFullScreen(enabled);
+    return mainWindow.isFullScreen();
+  });
+
   // Window controls
   ipcMain.handle('window:minimize', () => {
     if (mainWindow) mainWindow.minimize();
@@ -365,8 +513,6 @@ function registerIpcHandlers() {
     const args = parseLaunchArgs(profile.launchArgs);
     const ext = path.extname(profile.exePath).toLowerCase();
     const now = Date.now();
-    const runKey = `${id}::${profile.id}`;
-
     const updatedGame = store.updateGame(id, {
       playCount: (game.playCount || 0) + 1,
       lastPlayedAt: now
@@ -394,12 +540,17 @@ function registerIpcHandlers() {
 
         child.once('spawn', () => {
           settled = true;
-          runningInstances.set(runKey, {
+          suspendLibraryInput();
+          returnPending = false;
+          runningInstances.set(child.pid, {
+            title: game.title,
+            name: profile.name,
             gameId: id,
             instanceId: profile.id,
             pid: child.pid,
             startedAt: Date.now()
           });
+          playMenu.refresh();
           sendToRenderer('game:status', {
             gameId: id,
             instanceId: profile.id,
@@ -437,27 +588,7 @@ function registerIpcHandlers() {
           reject(new Error(`启动失败: ${err.message}`));
         });
 
-        child.once('exit', () => {
-          const session = runningInstances.get(runKey);
-          runningInstances.delete(runKey);
-          let latest = store.getGameById(id);
-          if (session) {
-            const elapsedSec = Math.max(0, Math.round((Date.now() - session.startedAt) / 1000));
-            const raw = store.getRawGameById(id);
-            if (raw && elapsedSec >= 3) {
-              latest = store.updateGame(id, {
-                playTimeSeconds: (raw.playTimeSeconds || 0) + elapsedSec
-              });
-            }
-          }
-          sendToRenderer('game:status', {
-            gameId: id,
-            instanceId: profile.id,
-            running: false,
-            runningMap: getRunningSnapshot(),
-            game: latest
-          });
-        });
+        child.once('exit', () => finishSession(child.pid));
       } catch (err) {
         if (!settled) reject(new Error(`启动失败: ${err.message}`));
       }
@@ -466,11 +597,11 @@ function registerIpcHandlers() {
 
   // Launch Game (.exe) - supports specific instanceId
   ipcMain.handle('games:launch', async (_event, id, instanceId = 'main') => {
-    return launchSingleInstance(id, instanceId, { allowMinimize: true });
+    return whileLaunching(() => launchSingleInstance(id, instanceId, { allowMinimize: true }));
   });
 
   // Launch ALL instances with stagger delay (for multi-boxing online games!)
-  ipcMain.handle('games:launchAll', async (_event, id, delayMs) => {
+  ipcMain.handle('games:launchAll', (_event, id, delayMs) => whileLaunching(async () => {
     const game = store.getGameById(id);
     if (!game) throw new Error('未找到该游戏记录');
     const profiles = game.launchProfiles || [];
@@ -510,22 +641,19 @@ function registerIpcHandlers() {
       errors,
       game: store.getGameById(id)
     };
-  });
+  }));
 
   async function stopSingleInstance(id, instanceId = 'main', allowImageFallback = true) {
     const profile = store.getLaunchProfile(id, instanceId);
     if (!profile) throw new Error('未找到该游戏实例');
-    const runKey = `${id}::${profile.id}`;
-    const session = runningInstances.get(runKey);
-
+    const sessions = [...runningInstances.values()].filter(s => s.gameId === id && s.instanceId === instanceId);
     let killed = false;
-    if (session?.pid) {
-      const res = await runTaskkill(['/PID', String(session.pid), '/T', '/F']);
-      killed = res.ok;
+    for (const session of sessions) {
+      if (await stopPid(session.pid)) killed = true;
     }
 
-    // Fallback: kill by exact exe filename if launched via UAC/shell.openPath or spawned child detached
-    if (!killed && allowImageFallback && profile.exePath) {
+    // Only untracked profiles may need the legacy shell-launch fallback.
+    if (!sessions.length && allowImageFallback && profile.exePath) {
       const exeName = path.basename(profile.exePath);
       if (exeName.toLowerCase().endsWith('.exe') && !PROTECTED_EXE_NAMES.has(exeName.toLowerCase())) {
         const res = await runTaskkill(['/IM', exeName, '/T', '/F']);
@@ -533,16 +661,7 @@ function registerIpcHandlers() {
       }
     }
 
-    const latest = recordSessionPlaytimeAndClear(runKey) || store.getGameById(id);
-    sendToRenderer('game:status', {
-      gameId: id,
-      instanceId: profile.id,
-      running: false,
-      runningMap: getRunningSnapshot(),
-      game: latest
-    });
-
-    return { ok: killed || Boolean(session), instanceName: profile.name, game: latest };
+    return { ok: killed, instanceName: profile.name, game: store.getGameById(id) };
   }
 
   // Stop a specific running instance
@@ -550,10 +669,7 @@ function registerIpcHandlers() {
     const game = store.getGameById(id);
     if (!game) throw new Error('未找到该游戏记录');
     const isMulti = (game.launchProfiles || []).length > 1;
-    // For multi-instance with distinct tracked PID, avoid image-name kill so sibling instances stay alive
-    const runKey = `${id}::${instanceId}`;
-    const hasTrackedPid = Boolean(runningInstances.get(runKey)?.pid);
-    return stopSingleInstance(id, instanceId, !(isMulti && hasTrackedPid));
+    return stopSingleInstance(id, instanceId, !isMulti);
   });
 
   // Stop ALL running instances of a game
@@ -561,10 +677,11 @@ function registerIpcHandlers() {
     const game = store.getGameById(id);
     if (!game) throw new Error('未找到该游戏记录');
     const profiles = game.launchProfiles || [];
+    const tracked = [...runningInstances.values()].some(s => s.gameId === id);
     let closedCount = 0;
 
     for (const p of profiles) {
-      const res = await stopSingleInstance(id, p.id, true);
+      const res = await stopSingleInstance(id, p.id, !tracked);
       if (res.ok) closedCount++;
     }
 
@@ -607,7 +724,7 @@ function registerIpcHandlers() {
     return scanGamesDirectory(folderPath, existingExes);
   });
 
-  ipcMain.handle('scanner:import', async (_event, items, autoScrape) => {
+  handleTask('scanner:import', async (_event, items, autoScrape) => {
     const addedGames = [];
     for (const item of items) {
       const res = store.addGame({
@@ -647,15 +764,15 @@ function registerIpcHandlers() {
   ipcMain.handle('scraper:search', (_event, query) => searchSteam(query));
   ipcMain.handle('scraper:searchSource', (_event, source, query) => searchBySource(source, query));
 
-  ipcMain.handle('scraper:apply', async (_event, gameId, appId) => {
+  handleTask('scraper:apply', async (_event, gameId, appId) => {
     return scrapeAndDownloadForGame(gameId, appId, store);
   });
 
-  ipcMain.handle('scraper:applySource', async (_event, source, gameId, externalId, extra) => {
+  handleTask('scraper:applySource', async (_event, source, gameId, externalId, extra) => {
     return applyBySource(source, gameId, externalId, store, extra);
   });
 
-  ipcMain.handle('scraper:applyJson', async (_event, gameId, jsonText) => {
+  handleTask('scraper:applyJson', async (_event, gameId, jsonText) => {
     return applyMetadataJsonForGame(gameId, jsonText, store);
   });
 
@@ -665,7 +782,7 @@ function registerIpcHandlers() {
     return buildExportJson(game);
   });
 
-  ipcMain.handle('scraper:autoOne', async (_event, gameId, query) => {
+  handleTask('scraper:autoOne', async (_event, gameId, query) => {
     const raw = store.getRawGameById(gameId);
     if (!raw) throw new Error('游戏不存在');
     const searchTerm = query || cleanGameName(raw.title);
@@ -693,8 +810,11 @@ function registerIpcHandlers() {
   ipcMain.handle('settings:get', () => store.getSettings());
   ipcMain.handle('settings:update', (_event, patch) => {
     const updated = store.updateSettings(patch);
-    if (Object.prototype.hasOwnProperty.call(patch, 'gamepadSummonCombo') && hotkeyWatcher) {
-      hotkeyWatcher.start(updated.gamepadSummonCombo);
+    if (patch.autoUpdate === false) updater?.disable();
+    if (patch.autoUpdate === true) updater?.check();
+    if (hotkeyWatcher && (Object.hasOwn(patch, 'gamepadSummonCombo') || Object.hasOwn(patch, 'gamepadGuideEnabled'))) {
+      suspendLibraryInput();
+      hotkeyWatcher.start(updated);
     }
     return updated;
   });
@@ -702,7 +822,7 @@ function registerIpcHandlers() {
   // Cloud Sync (Soft Router)
   ipcMain.handle('cloud:status', (_event, serverUrl) => checkCloudStatus(serverUrl));
 
-  ipcMain.handle('cloud:push', async (_event, options) => {
+  handleTask('cloud:push', async (_event, options) => {
     store.updateSettings({
       cloudServerUrl: options.serverUrl,
       cloudUsername: options.username,
@@ -713,7 +833,7 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('cloud:pull', async (_event, options) => {
+  handleTask('cloud:pull', async (_event, options) => {
     store.updateSettings({ cloudServerUrl: options.serverUrl });
     return pullMatchingFromCloud(store, options, (progress) => {
       sendToRenderer('cloud:progress', progress);
@@ -786,7 +906,27 @@ async function runBatchScrape(gameIds) {
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleLock) return;
   store = new LibraryStore(app.getPath('userData'));
+  const normalLaunch = app.isPackaged || path.resolve(app.getAppPath()) === path.resolve(__dirname, '../..');
+  if (normalLaunch && process.platform === 'win32' && process.arch === 'x64' && !process.argv.includes('--gamevault-source')) {
+    try {
+      updater = new Updater({
+        app, fetcher: (url, options) => net.fetch(url, options),
+        settings: () => store.getSettings(), busy: updateBusy,
+        publish: status => sendToRenderer('updates:status', status),
+        mode: () => {
+          if (!mainWindow) return process.argv.filter(a => a === 'gamevault-login-tray' || a === 'gamevault-login-fullscreen');
+          if (!mainWindow.isVisible() || mainWindow.isMinimized()) return ['gamevault-login-tray'];
+          return mainWindow.isFullScreen() ? ['gamevault-login-fullscreen'] : [];
+        }
+      });
+      if (updater.route()) return;
+    } catch (error) {
+      console.warn('[Updater] Starting local version:', error.message);
+      updater = null;
+    }
+  }
 
   // Serve cached local artwork via media://artwork/<gameId>/<file>
   protocol.handle('media', (request) => {
@@ -810,10 +950,17 @@ app.whenReady().then(() => {
   createWindow();
   setupTray();
 
-  hotkeyWatcher = new GamepadHotkeyWatcher(() => {
-    bringWindowToFront(true);
+  playMenu = new PlayMenu({
+    sessions: runningInstances,
+    setInput: id => {
+      if (id || hotkeyWatcher.menuId > 0) hotkeyWatcher.setMenu(id);
+    },
+    resume: resumeGame,
+    stop: stopPid,
+    library: showLibrary
   });
-  hotkeyWatcher.start(store.getSettings().gamepadSummonCombo || 'back_start');
+  hotkeyWatcher = new GamepadHotkeyWatcher(handleGamepadHotkey, routeControllerInput);
+  hotkeyWatcher.start(store.getSettings());
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -823,6 +970,8 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  clearTimeout(returnTimer);
+  updater?.abort?.abort();
   if (hotkeyWatcher) hotkeyWatcher.stop();
 });
 

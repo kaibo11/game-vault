@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>GameVault · 游戏快捷菜单</title>
+  <link rel="stylesheet" href="play.css">
+</head>
+<body>
+  <main>
+    <header><img src="../main/gamevault.png" alt="">GameVault <span>游玩中</span></header>
+    <h1 id="title"></h1>
+    <div id="session"><span id="name"></span><time id="time"></time></div>
+    <section id="actions" aria-label="游戏快捷菜单"></section>
+    <p id="error" role="status"></p>
+    <footer><kbd>方向键</kbd> 选择　 <kbd>A</kbd> 确认　 <kbd>B</kbd> <span id="back">继续游戏</span></footer>
+  </main>
+  <script src="play.js"></script>
+</body>
+</html>

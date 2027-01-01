@@ -1,0 +1,33 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0; height: 100vh; padding: 4vh 6vw; display: flex; align-items: center;
+  font: clamp(16px, 1.16vw, 26px)/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #f5f8ff; user-select: none;
+  background: linear-gradient(95deg, #020615b8, #02061549 64%, #02061533);
+}
+main {
+  width: 24em; max-height: 92vh; padding: 1.4em; border-radius: 1.4em;
+  background: radial-gradient(ellipse at 90% -30%, #36548299, transparent 64%), #0e1524f5;
+  box-shadow: 0 24px 80px #0009; border: 1px solid #c9ddff35;
+  display: flex; flex-direction: column;
+}
+header, footer, #session, button { display: flex; align-items: center; gap: .6em; }
+header { font-size: 1.05em; font-weight: 700; }
+header img { width: 1.65em; }
+header span { font-size: .75em; color: #6df3c5; font-weight: 500; margin-left: auto; }
+header span::before { content: "●"; font-size: .8em; margin-right: .5em; }
+h1 { margin: .95em 0 .1em; font-size: 1.55em; }
+h1, #name, button span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#session, footer { color: #b8c8e2; font-size: .85em; }
+time { margin-left: auto; font-variant-numeric: tabular-nums; }
+section { overflow-y: auto; margin: 1.25em -.3em .8em; padding: .3em; scrollbar-width: thin; }
+button { font: inherit; font-weight: 500; color: #edf3ff; border: none; border-radius: .72em;
+  padding: .83em 1em; width: 100%; background: #ffffff0b; cursor: pointer; gap: .9em; }
+button + button { margin-top: .45em; }
+button svg { width: 1.2em; flex: none; }
+button.stop { color: #ff9eaa; }
+button.selected { outline: 2px solid #bce5ff; outline-offset: 2px; color: white; background: linear-gradient(110deg,#2863d1,#5653c8); }
+button.stop.selected { background: #a52f45; }
+#error { color: #ffacbd; font-size: .87em; margin: 0; }
+footer { border-top: 1px solid #ffffff17; padding-top: 1.1em; gap: .42em; }
+kbd { font: 600 .87em "Segoe UI"; background: #283449; padding: .25em .55em; border-radius: .5em; color: white; }

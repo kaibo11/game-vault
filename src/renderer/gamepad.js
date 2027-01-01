@@ -6,10 +6,12 @@
   const gpState = {
     connected: false,
     gamepadName: '',
+    nativeNavigation: false,
     activeMode: false, // true when navigating with gamepad; hides on mouse move
     focusedEl: null,
     lastWallGameId: null,
     prevButtons: [],
+    viewPressedAt: null,
     dirState: {
       up: { held: false, nextAt: 0 },
       down: { held: false, nextAt: 0 },
@@ -54,14 +56,9 @@
     }
 
     if (ctx.type === 'modal') {
+      if (ctx.root.id !== 'quickLaunchModal') return [];
       const selector = [
-        '.modal-tab',
-        '.source-pill',
-        '.scrape-card button',
-        '.scan-item .scan-check',
         '.modal-body button',
-        '.modal-body input:not([type="hidden"])',
-        '.modal-body select',
         '.modal-footer button',
         '.modal-close'
       ].join(', ');
@@ -74,15 +71,9 @@
         '#detailLaunchAllBtn',
         '#detailStopBtn',
         '#detailFavBtn',
-        '#detailReplaceBackdropBtn',
         '#detailBackBtn',
-        '#detailOpenFolderBtn',
-        '#detailScrapeBtn',
-        '#detailEditBtn',
-        '#detailDeleteBtn',
-        '#detailAddInstanceBtn',
-        '.instance-card button',
-        '#detailReplacePosterBtn',
+        '.instance-card button[data-inst-action="launch"]',
+        '.instance-card button[data-inst-action="stop"]',
         '.shot-thumb'
       ].join(', ');
       return Array.from(ctx.root.querySelectorAll(selector)).filter(isVisible);
@@ -91,7 +82,7 @@
     // Library view: prioritize poster cards / list rows (and empty state actions if empty)
     const emptyState = document.getElementById('emptyState');
     if (emptyState && !emptyState.classList.contains('hidden')) {
-      return Array.from(emptyState.querySelectorAll('button')).filter(isVisible);
+      return [];
     }
 
     const cards = Array.from(
@@ -104,7 +95,7 @@
 
     const resetBtn = document.getElementById('resetFilterBtn');
     if (isVisible(resetBtn)) return [resetBtn];
-    return Array.from(document.querySelectorAll('.top-action-btn')).filter(isVisible);
+    return [];
   }
 
   function setFocus(el, shouldScroll = true) {
@@ -116,6 +107,7 @@
       el.classList.add('gp-focused');
       if (el.dataset?.gameId) {
         gpState.lastWallGameId = el.dataset.gameId;
+        window.gameVault?.setTvArt(el.dataset.gameId);
       }
       if (shouldScroll) {
         el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
@@ -251,13 +243,14 @@
     const ctx = getActiveContext();
     if (ctx.type !== 'library') return;
 
-    const navButtons = Array.from(document.querySelectorAll('.sidebar .nav-item')).filter(isVisible);
+    const navButtons = Array.from(document.querySelectorAll('.sidebar .nav-item:not([data-filter="unscraped"])')).filter(isVisible);
     if (navButtons.length === 0) return;
 
     let activeIdx = navButtons.findIndex((b) => b.classList.contains('active'));
     if (activeIdx < 0) activeIdx = 0;
     const nextIdx = (activeIdx + delta + navButtons.length) % navButtons.length;
     navButtons[nextIdx].click();
+    document.querySelector('.sidebar .nav-item.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
     // Refocus first card in the newly selected category
     setTimeout(() => ensureValidFocus(true), 40);
@@ -369,8 +362,10 @@
     }
 
     if (ctx.type === 'detail') {
-      document.getElementById('detailScrapeBtn')?.click();
-      setTimeout(() => ensureValidFocus(true), 80);
+      const stopBtn = document.getElementById('detailStopBtn');
+      if (isVisible(stopBtn)) {
+        stopBtn.click();
+      }
     }
   }
 
@@ -392,17 +387,7 @@
     activateGamepadMode();
     const ctx = getActiveContext();
     if (ctx.type === 'library') {
-      const el = ensureValidFocus(false);
-      const gameId = el?.dataset?.gameId;
-      if (gameId && window.gameVault?.openScrapeModal) {
-        window.gameVault.openScrapeModal(gameId);
-        setTimeout(() => ensureValidFocus(true), 80);
-      } else {
-        document.getElementById('btnSettings')?.click();
-      }
-    } else if (ctx.type === 'detail') {
-      document.getElementById('detailEditBtn')?.click();
-      setTimeout(() => ensureValidFocus(true), 80);
+      window.gameVault?.toggleFullscreen();
     }
   }
 
@@ -449,15 +434,16 @@
         ['X', '直接启动 EXE'],
         ['Y', '收藏'],
         ['LB / RB', '切换分类'],
-        ['View', '刮削']
+        ['View', document.body.classList.contains('tv') ? '退出全屏' : '全屏']
       ];
     } else if (ctx.type === 'detail') {
+      const stopVisible = isVisible(document.getElementById('detailStopBtn'));
       hints = [
         ['十字键 / 摇杆', '选择按钮'],
-        ['A', '确认 / 启动'],
+        ['A', stopVisible ? '关闭 / 确认' : '启动 / 确认'],
         ['B', '返回海报墙'],
         ['X', '收藏'],
-        ['Y', '刮削匹配'],
+        ...(stopVisible ? [['Y', '关闭游戏']] : []),
         ['右摇杆', '滚动页面']
       ];
     } else if (ctx.type === 'modal') {
@@ -501,6 +487,7 @@
     // Critical: do NOT process controller input when GameVault window is unfocused
     // (prevents accidental clicks while actually playing a launched game!)
     if (!pad || !document.hasFocus()) {
+      gpState.viewPressedAt = null;
       gpState.prevButtons = pad ? pad.buttons.map((b) => b.pressed) : [];
       return;
     }
@@ -509,14 +496,19 @@
     const justPressed = (idx) => Boolean(buttons[idx] && !gpState.prevButtons[idx]);
 
     // Standard Gamepad Mapping (XInput / Xbox / DualSense / Switch Pro)
-    if (justPressed(0)) handleConfirm();       // A / Cross
-    if (justPressed(1)) handleBack();          // B / Circle
+    if (!gpState.nativeNavigation && justPressed(0)) handleConfirm();       // A / Cross
+    if (!gpState.nativeNavigation && justPressed(1)) handleBack();          // B / Circle
     if (justPressed(2)) handleQuickActionX();  // X / Square
     if (justPressed(3)) handleQuickActionY();  // Y / Triangle
     if (justPressed(4)) cycleCategory(-1);     // LB / L1
     if (justPressed(5)) cycleCategory(1);      // RB / R1
-    if (justPressed(8)) handleSelectButton();  // Back / View / Share
-    if (justPressed(9)) handleStartButton();   // Start / Menu / Options
+    if (justPressed(8)) gpState.viewPressedAt = now;
+    if (buttons[9] || buttons[4] || buttons[5]) gpState.viewPressedAt = null;
+    if (!buttons[8] && gpState.viewPressedAt !== null) {
+      if (now - gpState.viewPressedAt < 450) handleSelectButton();
+      gpState.viewPressedAt = null;
+    }
+    if (justPressed(9) && !buttons[8] && !(buttons[4] && buttons[5])) handleStartButton();
 
     // LT / RT quick scroll
     if (pad.buttons[6]?.value > 0.5) scrollActiveContainer(-16);
@@ -543,7 +535,7 @@
 
     for (const dir of ['up', 'down', 'left', 'right']) {
       const st = gpState.dirState[dir];
-      if (dirs[dir]) {
+      if (!gpState.nativeNavigation && dirs[dir]) {
         if (!st.held) {
           st.held = true;
           st.nextAt = now + REPEAT_DELAY_MS;
@@ -560,7 +552,32 @@
     gpState.prevButtons = buttons;
   }
 
+  const arrowDirection = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+
+  function navigateLibrary(key) {
+    if (key === 'Connected' || key === 'Disconnected') {
+      gpState.nativeNavigation = key === 'Connected';
+      return;
+    }
+    if (arrowDirection[key]) {
+      ensureValidFocus(false);
+      moveDirection(arrowDirection[key]);
+    } else if (key === 'Enter') {
+      handleConfirm();
+    } else if (key === 'Escape') {
+      handleBack();
+    }
+  }
+
   function initGamepad() {
+    window.api.onLibraryInput(navigateLibrary);
+    window.addEventListener('keydown', e => {
+      if (!arrowDirection[e.key] || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.target.closest('input, select, textarea, [contenteditable="true"]')) return;
+      if (getActiveContext().type !== 'library') return;
+      e.preventDefault();
+      navigateLibrary(e.key);
+    });
     window.addEventListener('gamepadconnected', (e) => {
       gpState.connected = true;
       gpState.gamepadName = e.gamepad?.id || '游戏手柄';
@@ -614,8 +631,11 @@
         }
       },
       activateFromSummon: () => {
+        gpState.prevButtons = getActiveGamepad()?.buttons.map(b => b.pressed) || [];
+        gpState.viewPressedAt = null;
         activateGamepadMode();
-        setTimeout(() => ensureValidFocus(false), 60);
+        ensureValidFocus(false);
+        setTimeout(() => { if (gpState.activeMode) ensureValidFocus(false); }, 60);
       }
     };
 

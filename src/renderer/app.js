@@ -1,5 +1,6 @@
 const state = {
   games: [],
+  fullscreen: false,
   runningMap: {}, // { [gameId]: string[] of instanceIds }
   settings: {
     posterScale: 1,
@@ -293,6 +294,7 @@ function renderGames() {
   const emptyState = $('emptyState');
   const libraryView = $('libraryView');
 
+  if (state.fullscreen) setTvArt(null);
   if (state.games.length === 0) {
     emptyState.classList.remove('hidden');
     libraryView.classList.add('hidden');
@@ -316,7 +318,7 @@ function renderGames() {
   }
   noMatch.classList.add('hidden');
 
-  const isList = state.settings.viewMode === 'list';
+  const isList = !state.fullscreen && state.settings.viewMode === 'list';
   container.className = isList ? 'poster-list' : 'poster-grid';
 
   if (isList) {
@@ -325,9 +327,11 @@ function renderGames() {
     container.innerHTML = games.map((g) => renderPosterCard(g)).join('');
   }
 
+  if (state.fullscreen) setTvArt(games[0]?.id);
   // Bind card interactions
   container.querySelectorAll('[data-game-id]').forEach((el) => {
     const id = el.dataset.gameId;
+    if (state.fullscreen) el.addEventListener('pointerenter', () => setTvArt(id));
     el.addEventListener('click', (e) => {
       if (e.target.closest('button')) return;
       openDetail(id);
@@ -417,7 +421,7 @@ function renderPosterCard(g) {
       </div>
       <div class="poster-caption">
         <div class="poster-title">${escapeHtml(g.title)}</div>
-        <div class="poster-sub">${escapeHtml(subtitle)}</div>
+        <div class="poster-sub">${escapeHtml(state.fullscreen ? subParts.join(' · ') : subtitle)}</div>
       </div>
     </article>
   `;
@@ -545,7 +549,7 @@ function openDetail(gameId) {
   $('detailReleaseDate').textContent = game.releaseDate || '—';
 
   $('detailDesc').textContent =
-    game.description || '暂无简介。点击右上角「刮削 / 重新识别」即可从 Steam 自动拉取中文简介与截图，或点击「编辑信息」手动填写。';
+    game.description || (state.fullscreen ? '暂无简介' : '暂无简介。点击右上角「刮削 / 重新识别」即可从 Steam 自动拉取中文简介与截图，或点击「编辑信息」手动填写。');
 
   // Screenshots
   const shotsBlock = $('detailShotsBlock');
@@ -676,7 +680,11 @@ async function launchGame(gameId, instanceId = 'main') {
     const res = await window.api.launchGame(gameId, instanceId);
     if (res?.game) upsertGameInState(res.game);
     const label = res?.instanceName && res.instanceName !== '主客户端' ? ` - ${res.instanceName}` : '';
-    showToast(`正在启动「${res?.game?.title || '游戏'}${label}」`, 'success');
+    if (res?.tracked === false) {
+      showToast('已通过系统启动，无法跟踪该进程的快捷菜单和自动返回。');
+    } else {
+      showToast(`正在启动「${res?.game?.title || '游戏'}${label}」`, 'success');
+    }
   } catch (err) {
     const msg = String(err.message || '启动失败，请检查 EXE 路径').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
     showToast(msg, 'error');
@@ -1033,8 +1041,98 @@ function updateScanImportButton() {
   btn.textContent = checked > 0 ? `导入选中的 ${checked} 款游戏` : '导入选中游戏';
 }
 
+function setTvArt(id) {
+  if (!state.fullscreen) return;
+  const game = state.games.find(g => g.id === id);
+  const art = game?.backdropUrl || game?.posterUrl;
+  $('tvArt').style.backgroundImage = art ? 'url("' + art + '")' : '';
+}
+
+function applyFullscreen(enabled) {
+  if (enabled === state.fullscreen) return;
+  state.fullscreen = enabled;
+  document.body.classList.toggle('tv', enabled);
+  $('tvLabel').textContent = enabled ? '退出全屏' : '全屏海报墙';
+  if (enabled) {
+    if (state.filter === 'unscraped') state.filter = 'all';
+    state.search = $('searchInput').value = '';
+    $('clearSearchBtn').classList.add('hidden');
+  } else {
+    $('tvArt').style.backgroundImage = '';
+  }
+  renderAll();
+}
+
+async function toggleFullscreen() {
+  applyFullscreen(await window.api.fullscreen(!state.fullscreen));
+}
+
+function bindUpdates() {
+  let timer;
+  let phase = 'idle';
+  const busy = () => state.selectedGameId || Object.keys(state.runningMap).length ||
+    document.querySelector('.modal-backdrop:not(.hidden), #lightbox:not(.hidden), #scrapeProgressBar:not(.hidden)');
+
+  function defer() {
+    clearInterval(timer);
+    timer = null;
+    $('updateNotice').classList.add('hidden');
+  }
+
+  async function restart(manual) {
+    defer();
+    if (!await window.api.restartForUpdate(manual)) {
+      if (manual) showToast('游戏或任务运行中，稍后可再次尝试');
+      $('updateStatus').textContent = '新版已就绪，等待下次启动';
+    }
+  }
+
+  function display(status, announce = false) {
+    if (!status) return;
+    phase = status.phase;
+    $('currentVersion').textContent = 'v' + status.version;
+    $('updateStatus').textContent = status.message;
+    $('checkUpdate').disabled = phase === 'checking' || phase === 'disabled';
+    $('settingAutoUpdate').disabled = phase === 'disabled';
+    $('checkUpdate').textContent = phase === 'ready' ? '重启更新' : '检查更新';
+    if (phase !== 'ready') defer();
+    if (announce && phase === 'updated') showToast(status.message, 'success');
+    if (!announce || phase !== 'ready' || !state.settings.autoUpdate || busy()) return;
+    defer();
+    let remaining = 10;
+    $('updateTitle').textContent = status.message;
+    $('updateNotice').classList.remove('hidden');
+    function tick() {
+      if (busy()) return defer();
+      if (remaining <= 0) return restart(false);
+      $('updateHint').textContent = remaining-- + ' 秒后自动重启 GameVault';
+    }
+    timer = setInterval(tick, 1000);
+    tick();
+  }
+
+  $('settingAutoUpdate').addEventListener('change', async ({ target }) => {
+    state.settings = await window.api.updateSettings({ autoUpdate: target.checked });
+  });
+  $('checkUpdate').addEventListener('click', async () => {
+    if (phase === 'ready') return restart(true);
+    display(await window.api.checkUpdates());
+  });
+  $('updateLater').addEventListener('click', defer);
+  window.addEventListener('keydown', e => {
+    if (timer && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); defer(); }
+  }, true);
+  window.api.onUpdateStatus(status => display(status, true));
+  window.api.updateStatus().then(status => display(status));
+}
+
 // Event Bindings
 function bindEvents() {
+  bindUpdates();
+  $('btnTv').addEventListener('click', toggleFullscreen);
+  window.api.onWindowState(({ fullscreen }) => {
+    if (typeof fullscreen === 'boolean') applyFullscreen(fullscreen);
+  });
   // Window controls
   $('winMin').addEventListener('click', () => window.api.minimizeWindow());
   $('winMax').addEventListener('click', () => window.api.toggleMaximizeWindow());
@@ -1058,7 +1156,10 @@ function bindEvents() {
 
   // Keyboard shortcuts
   window.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if (e.key === 'F11') {
+      e.preventDefault();
+      if (!e.repeat) toggleFullscreen();
+    } else if (!state.fullscreen && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       searchInput.focus();
       searchInput.select();
@@ -1069,6 +1170,8 @@ function bindEvents() {
         document.querySelectorAll('.modal-backdrop').forEach((m) => m.classList.add('hidden'));
       } else if (state.selectedGameId) {
         closeDetail();
+      } else if (state.fullscreen) {
+        toggleFullscreen();
       }
     }
   });
@@ -1146,8 +1249,8 @@ function bindEvents() {
 
   $('btnCloudSync').addEventListener('click', () => {
     $('cloudUrlInput').value = state.settings.cloudServerUrl || 'http://192.168.71.38:8888';
-    $('cloudUserInput').value = state.settings.cloudUsername || 'root';
-    $('cloudPassInput').value = state.settings.cloudPassword || '1';
+    $('cloudUserInput').value = state.settings.cloudUsername || '';
+    $('cloudPassInput').value = state.settings.cloudPassword || '';
     $('cloudProgressBox').classList.add('hidden');
     $('cloudProgressBox').textContent = '';
     openModal('cloudModal');
@@ -1527,11 +1630,31 @@ function bindEvents() {
 
   // Settings Modal
   $('btnSettings').addEventListener('click', () => {
+    window.api.getLoginMode().then(mode => { $('settingLogin').value = mode; });
+    $('settingAutoUpdate').checked = state.settings.autoUpdate;
+    $('settingAutoReturn').checked = state.settings.autoReturn;
     $('settingMinOnLaunch').checked = Boolean(state.settings.minimizeOnLaunch);
     $('settingMinToTray').checked = state.settings.minimizeToTrayOnClose !== false;
+    $('settingGuideEnabled').checked = Boolean(state.settings.gamepadGuideEnabled);
     $('settingSummonCombo').value = state.settings.gamepadSummonCombo || 'back_start';
     $('settingDefaultSource').value = state.settings.defaultScraperSource || 'steam';
     openModal('settingsModal');
+  });
+  $('settingLogin').addEventListener('change', async ({ target }) => {
+    target.disabled = true;
+    try {
+      target.value = await window.api.setLoginMode(target.value);
+      showToast('已更新开机自启动设置', 'success');
+    } catch {
+      target.value = await window.api.getLoginMode();
+      showToast('设置失败，请检查 Windows 启动应用设置', 'error');
+    } finally {
+      target.disabled = false;
+    }
+  });
+  $('settingAutoReturn').addEventListener('change', async ({ target }) => {
+    state.settings = await window.api.updateSettings({ autoReturn: target.checked });
+    showToast('已保存游戏退出设置', 'success');
   });
   $('settingMinOnLaunch').addEventListener('change', async (e) => {
     state.settings = await window.api.updateSettings({ minimizeOnLaunch: e.target.checked });
@@ -1541,9 +1664,13 @@ function bindEvents() {
     state.settings = await window.api.updateSettings({ minimizeToTrayOnClose: e.target.checked });
     showToast(e.target.checked ? '已开启关闭时最小化到托盘' : '已设为关闭窗口时直接退出', 'success');
   });
+  $('settingGuideEnabled').addEventListener('change', async (e) => {
+    state.settings = await window.api.updateSettings({ gamepadGuideEnabled: e.target.checked });
+    showToast(state.settings.gamepadGuideEnabled ? '已开启 Xbox 徽标键' : '已关闭 Xbox 徽标键', 'success');
+  });
   $('settingSummonCombo').addEventListener('change', async (e) => {
     state.settings = await window.api.updateSettings({ gamepadSummonCombo: e.target.value });
-    showToast(e.target.value === 'off' ? '已关闭后台手柄呼出' : '已更新后台手柄呼出组合键', 'success');
+    showToast(e.target.value === 'off' ? '已关闭手柄呼出组合键' : '已更新后台手柄呼出组合键', 'success');
   });
   $('settingDefaultSource').addEventListener('change', async (e) => {
     state.settings = await window.api.updateSettings({ defaultScraperSource: e.target.value });
@@ -1572,6 +1699,7 @@ function bindEvents() {
   });
   window.addEventListener('drop', async (e) => {
     e.preventDefault();
+    if (state.fullscreen) return;
     const files = Array.from(e.dataTransfer?.files || []);
     const exeFile = files.find((f) => /\.(exe|bat|lnk)$/i.test(f.name));
     if (!exeFile) return;
@@ -1599,7 +1727,14 @@ function bindEvents() {
     else renderAll();
   });
 
-  window.api.onWindowSummoned?.(() => {
+  window.api.onWindowSummoned?.(({ source }) => {
+    if (source === 'library') {
+      closeDetail();
+      closeModal('quickLaunchModal');
+      $('lightbox').classList.add('hidden');
+      window.gamepadController?.activateFromSummon?.();
+      return;
+    }
     window.gamepadController?.activateFromSummon?.();
     showToast('已通过手柄呼出 GameVault 到前台', 'success');
   });
@@ -1644,10 +1779,14 @@ async function init() {
   state.games = games || [];
   state.runningMap = running && typeof running === 'object' && !Array.isArray(running) ? running : {};
   renderAll();
+  applyFullscreen(await window.api.fullscreen());
+  window.api.rendererStarted();
 }
 
 // Expose hooks for gamepad controller
 window.gameVault = {
+  setTvArt,
+  toggleFullscreen,
   openDetail,
   closeDetail,
   launchGame: triggerPlayAction,

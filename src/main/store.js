@@ -13,13 +13,16 @@ class LibraryStore {
         scanFolders: [],
         posterScale: 1,
         minimizeOnLaunch: false,
+        autoReturn: true,
+        autoUpdate: true,
         minimizeToTrayOnClose: true,
         gamepadSummonCombo: 'back_start',
+        gamepadGuideEnabled: true,
         defaultScraperSource: 'steam',
         multiLaunchDelayMs: 1500,
         cloudServerUrl: 'http://192.168.71.38:8888',
-        cloudUsername: 'root',
-        cloudPassword: '1',
+        cloudUsername: '',
+        cloudPassword: '',
         sortBy: 'addedAt',
         sortOrder: 'desc',
         viewMode: 'grid'
@@ -47,6 +50,10 @@ class LibraryStore {
       }
       if (parsed.settings && typeof parsed.settings === 'object') {
         this.data.settings = { ...this.data.settings, ...parsed.settings };
+        // Preserve the old global opt-out until the user enables Guide.
+        if (parsed.settings.gamepadSummonCombo === 'off' && !Object.hasOwn(parsed.settings, 'gamepadGuideEnabled')) {
+          this.data.settings.gamepadGuideEnabled = false;
+        }
       }
     } catch (err) {
       console.error('[Store] Failed to load library.json, backing up corrupted file:', err);

@@ -2185,3 +2185,74 @@ body.gamepad-active .toast-container {
   text-overflow: ellipsis;
   margin-top: 2px;
 }
+
+
+/* Fullscreen poster wall */
+#btnTv kbd { opacity: .72; font: 500 .83em 'Segoe UI'; }
+.tv-brand, #tvArt { display: none; }
+.tv :is(.titlebar,.nav-label,.nav-item[data-filter="unscraped"],.stats-card,#btnSettings,
+  .toolbar-right,#heroBanner,.poster-fallback-hint,.hover-bottom-actions,.unscraped-pill,
+  .detail-topbar-actions,#detailReplacePosterBtn,#detailReplaceBackdropBtn,.instances-tools,
+  .instance-info > .muted,.instance-path,.instance-card:not(.running) [data-inst-action="stop"],.quick-launch-sub,
+  [data-inst-action="folder"],[data-inst-action="edit"],[data-inst-action="delete"],
+  .empty-actions,.empty-steps,.genre-empty) { display: none !important; }
+.tv .workspace { flex-direction: column; --tv-pad: 4vw; --tv-size: clamp(16px,1.18vw,28px); }
+.tv #tvArt {
+  display: block; position: absolute; inset: -6%; pointer-events: none;
+  background: center 22% / cover; filter: blur(48px); opacity: .28;
+  mask-image: linear-gradient(black,transparent 95%);
+}
+.tv .sidebar {
+  width: 100%; height: auto; padding: 2.8vh var(--tv-pad); position: relative;
+  background: #090e1c66; border: 0; border-bottom: 1px solid #ffffff16;
+  display: flex; flex-direction: row; align-items: center; gap: 2vw;
+  font-size: var(--tv-size);
+}
+.tv .tv-brand { display: flex; align-items: center; gap: .55em; font: 700 1.25em 'Segoe UI'; }
+.tv-brand img { width: 1.6em; }
+.tv .nav-section, .tv .genre-list { display: flex; flex-direction: row; gap: .22em; padding: 0; margin: 0; }
+.tv .genre-section { min-width: 0; }
+.tv .genre-list { overflow: auto hidden; scrollbar-width: none; }
+.tv .nav-item, .tv #btnTv {
+  margin: 0; width: auto; height: 2.65em; flex-shrink: 0;
+  gap: .45em; font-size: 1em; padding: 0 .8em; white-space: nowrap; color: #d2def4;
+}
+.tv .nav-item svg,.tv #btnTv svg { width: 1.12em; height: 1.12em; }
+.tv .nav-item.active { background: #eef5ff; color: #111a2e; font-weight: 700; }
+.tv .nav-count { display: none; }
+.tv .sidebar-footer { padding: 0; border: 0; }
+.tv .library-view { padding: 3vh var(--tv-pad) 12vh; scroll-padding: 5vh 0 12vh; }
+.tv .library-toolbar { margin: 0 0 3.5vh; }
+.tv .toolbar-left h2 { font-size: clamp(24px,1.95vw,48px); }
+.tv .section-count { font-size: var(--tv-size); }
+.tv .poster-grid { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 3.6vh 1.8vw; }
+.tv .poster-card { min-width: 0; }
+.tv .poster-fallback-title { font-size: clamp(18px,1.65vw,38px); }
+.tv .poster-title, .tv .instance-name, .tv .btn, .tv .detail-desc { font-size: var(--tv-size); }
+.tv .poster-sub { font-size: clamp(13px,.92vw,22px); color: #b6c4d9; }
+.tv .poster-card.gp-focused .poster-frame {
+  transform: translateY(-.28vw) scale(1.035);
+  box-shadow: 0 0 0 .25vw #f4fbff, 0 0 0 .48vw #5685ff, 0 .8vw 3vw #1e5cff65;
+}
+.tv .poster-card.gp-focused .poster-title { color: white; }
+.tv .detail-scroll { padding-bottom: 11vh; scroll-padding: 4vh 0 12vh; }
+.tv .gamepad-hud { width: max-content; max-width: 96vw; padding: .65em 1.5em; gap: 1.6vw; }
+.tv .gp-hint, .tv .gp-hint kbd { font-size: clamp(13px,1vw,26px); }
+.tv .empty-card p { display: none; }
+.tv .empty-card::after { content: "退出全屏后，可通过扫描目录或添加游戏来填充海报墙。"; color: #becbe2; }
+@media(max-aspect-ratio: 3/2) {
+  .tv .poster-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
+}
+@media(max-width: 1150px) {
+  .tv .nav-item svg, .tv #btnTv kbd { display: none; }
+}
+
+.update-row { display: flex; align-items: center; margin-top: 10px; gap: 12px; }
+.update-row button { flex-shrink: 0; }
+#updateNotice {
+  position: fixed; z-index: 210; top: 5vh; right: 4vw; display: flex; align-items: center;
+  gap: 16px; padding: 17px 20px; border-radius: 16px; color: var(--text-primary);
+  background: #131e34f7; border: 1px solid #7daaff73; box-shadow: 0 14px 54px #0009;
+}
+#updateNotice img { width: 36px; }
+#updateHint { margin: 4px 0 0; }

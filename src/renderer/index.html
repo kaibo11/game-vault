@@ -84,8 +84,10 @@
 
     <!-- Main Body -->
     <div class="workspace">
+      <div id="tvArt"></div>
       <!-- Left Sidebar -->
       <aside class="sidebar">
+        <div class="tv-brand"><img src="../main/gamevault.png" alt="">GameVault</div>
         <div class="nav-section">
           <div class="nav-label">我的游戏库</div>
           <button class="nav-item active" data-filter="all">
@@ -128,6 +130,10 @@
               <strong id="statTotalTime">0 分钟</strong>
             </div>
           </div>
+          <button id="btnTv" class="settings-btn" title="切换全屏海报墙 (F11)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/></svg>
+            <span id="tvLabel">全屏海报墙</span><kbd>F11</kbd>
+          </button>
           <button id="btnSettings" class="settings-btn">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
               <circle cx="12" cy="12" r="3" />
@@ -608,7 +614,7 @@
         <div class="form-row-2">
           <div class="form-group">
             <label>软路由后台账号（上传时验证）</label>
-            <input id="cloudUserInput" type="text" placeholder="root" />
+            <input id="cloudUserInput" type="text" placeholder="输入账号" />
           </div>
           <div class="form-group">
             <label>软路由后台密码（上传时验证）</label>
@@ -662,6 +668,41 @@
       <div class="modal-body">
         <div class="setting-item">
           <div>
+            <strong>开机自启动</strong>
+            <p class="muted">登录 Windows 后自动启动 GameVault。</p>
+          </div>
+          <select id="settingLogin" class="select-dark" aria-label="开机自启动">
+            <option value="off">关闭</option>
+            <option value="fullscreen">全屏海报墙</option>
+            <option value="tray">静默到托盘</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <div>
+            <strong>启动时自动更新 <span id="currentVersion" class="muted"></span></strong>
+            <p class="muted">从云端同步设置中的软路由检查并下载已签名的新版。</p>
+            <div class="update-row">
+              <button id="checkUpdate" class="btn btn-glass">检查更新</button>
+              <span id="updateStatus" class="muted" role="status"></span>
+            </div>
+          </div>
+          <label class="switch">
+            <input id="settingAutoUpdate" aria-label="启动时自动更新" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-item">
+          <div>
+            <strong>游戏退出后返回海报墙</strong>
+            <p class="muted">最后一个可跟踪的游戏进程退出时，自动将游戏库带回前台。</p>
+          </div>
+          <label class="switch">
+            <input id="settingAutoReturn" aria-label="游戏退出后返回海报墙" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-item">
+          <div>
             <strong>默认自动刮削数据源</strong>
             <p class="muted">批量刮削或添加游戏自动刮削时优先使用的中文数据源（未命中会自动回退其他源）。</p>
           </div>
@@ -673,14 +714,24 @@
         </div>
         <div class="setting-item">
           <div>
-            <strong>手柄全局呼出到桌面前台（后台常驻监听）</strong>
-            <p class="muted">当软件最小化或在游戏后台时，长按手柄组合键即可直接拉回桌面最前（支持所有 XInput 手柄，防误触）。</p>
+            <strong>Xbox 徽标键</strong>
+            <p class="muted">游戏中按一下打开快捷菜单，再按回到游戏。没有游戏运行时，按一下显示或隐藏海报墙。</p>
+          </div>
+          <label class="switch">
+            <input id="settingGuideEnabled" type="checkbox" aria-label="Xbox 徽标键呼出和隐藏" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-item">
+          <div>
+            <strong>手柄呼出组合键</strong>
+            <p class="muted">长按组合键呼出窗口，可与 Xbox 徽标键同时使用。</p>
           </div>
           <select id="settingSummonCombo" class="select-dark">
             <option value="back_start">Back + Start（长按 0.5 秒）</option>
             <option value="lb_rb_start">LB + RB + Start（长按 0.5 秒）</option>
             <option value="lb_rb_back">LB + RB + Back（长按 0.5 秒）</option>
-            <option value="off">关闭后台呼出</option>
+            <option value="off">关闭组合键</option>
           </select>
         </div>
         <div class="setting-item">
@@ -707,14 +758,15 @@
           <div>
             <strong>手柄按键说明（Xbox / PlayStation / Switch / 国产 XInput）</strong>
             <p class="muted">
-              • 十字键 / 左摇杆：在海报墙与界面按钮间移动焦点<br/>
-              • A（✕）：打开详情页 / 确认按钮（详情页默认选中「开始游戏」）<br/>
-              • X（□）：海报墙直接一键启动游戏 EXE；详情页收藏<br/>
-              • Y（△）：海报墙快捷收藏；详情页打开刮削弹窗<br/>
+              • 十字键 / 左摇杆：在海报墙与启动/关闭按钮间移动焦点<br/>
+              • A（✕）：打开详情页 / 确认（运行中默认聚焦「关闭游戏」，未运行默认聚焦「开始游戏」）<br/>
+              • X（□）：海报墙直接启动游戏 EXE / 多开菜单；详情页收藏<br/>
+              • Y（△）：海报墙快捷收藏；详情页快捷关闭正在运行的游戏<br/>
               • B（○）：返回上一级 / 关闭弹窗<br/>
               • LB / RB：快捷切换左侧游戏库分类与类型<br/>
               • 右摇杆 / LT / RT：平滑滚动页面；Start 键直接启动游戏<br/>
-              • 安全保护：窗口失去焦点（进入游戏后）自动暂停手柄响应，防误触
+              • 全局呼出：单按 Xbox 徽标键或长按已启用的组合键<br/>
+              • 海报墙上短按 View / Back 或按 F11 切换全屏模式
             </p>
           </div>
         </div>
@@ -751,6 +803,12 @@
 
   <!-- Floating Gamepad Button Legend HUD -->
   <div id="gamepadHud" class="gamepad-hud hidden"></div>
+
+  <aside id="updateNotice" class="hidden" role="status">
+    <img src="../main/gamevault.png" alt="">
+    <div><strong id="updateTitle"></strong><p id="updateHint" class="muted"></p></div>
+    <button class="btn btn-glass" id="updateLater">下次启动</button>
+  </aside>
 
   <!-- Toast Container -->
   <div id="toastContainer" class="toast-container"></div>

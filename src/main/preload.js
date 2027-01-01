@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld('api', {
       return file?.path || '';
     }
   },
+  getLoginMode: () => ipcRenderer.invoke('login:get'),
+  setLoginMode: mode => ipcRenderer.invoke('login:set', mode),
+  fullscreen: enabled => ipcRenderer.invoke('window:fullscreen', enabled),
   // Window controls
   minimizeWindow: () => ipcRenderer.invoke('window:minimize'),
   toggleMaximizeWindow: () => ipcRenderer.invoke('window:toggleMaximize'),
@@ -56,6 +59,15 @@ contextBridge.exposeInMainWorld('api', {
   autoScrapeOne: (gameId, query) => ipcRenderer.invoke('scraper:autoOne', gameId, query),
   batchScrapeUnscraped: (gameIds) => ipcRenderer.invoke('scraper:batch', gameIds),
 
+  updateStatus: () => ipcRenderer.invoke('updates:status'),
+  checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  restartForUpdate: manual => ipcRenderer.invoke('updates:restart', manual),
+  rendererStarted: () => ipcRenderer.send('updates:started'),
+  onUpdateStatus: callback => {
+    const listener = (_, status) => callback(status);
+    ipcRenderer.on('updates:status', listener);
+    return () => ipcRenderer.removeListener('updates:status', listener);
+  },
   // Settings
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (patch) => ipcRenderer.invoke('settings:update', patch),
@@ -85,6 +97,11 @@ contextBridge.exposeInMainWorld('api', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('window:state', listener);
     return () => ipcRenderer.removeListener('window:state', listener);
+  },
+  onLibraryInput: (callback) => {
+    const listener = (_event, key) => callback(key);
+    ipcRenderer.on('library:input', listener);
+    return () => ipcRenderer.removeListener('library:input', listener);
   },
   onWindowSummoned: (callback) => {
     const listener = (_event, payload) => callback(payload);

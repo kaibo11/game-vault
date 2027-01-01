@@ -606,6 +606,10 @@
         if (gpState.activeMode) {
           setTimeout(() => ensureValidFocus(true), 40);
         }
+      },
+      activateFromSummon: () => {
+        activateGamepadMode();
+        setTimeout(() => ensureValidFocus(false), 60);
       }
     };
 

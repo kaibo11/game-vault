@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -20,6 +20,7 @@ const {
   pushScrapedToCloud,
   pullMatchingFromCloud
 } = require('./cloudSync');
+const { GamepadHotkeyWatcher } = require('./gamepadHotkey');
 
 // Register privileged media:// scheme for local cached artwork
 protocol.registerSchemesAsPrivileged([
@@ -35,9 +36,84 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindow = null;
+let tray = null;
+let hotkeyWatcher = null;
+let isQuitting = false;
 let store = null;
 const runningInstances = new Map(); // `${gameId}::${instanceId}` -> { gameId, instanceId, pid, startedAt }
 let isBatchScraping = false;
+
+// Ensure single instance: launching a second time focuses the existing window
+const gotSingleLock = app.requestSingleInstanceLock();
+if (!gotSingleLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    bringWindowToFront(false);
+  });
+}
+
+function bringWindowToFront(fromGamepad = false) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  // Brief always-on-top pulse reliably overcomes Windows foreground focus lock
+  try {
+    mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    mainWindow.moveTop();
+    mainWindow.focus();
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setAlwaysOnTop(false);
+      }
+    }, 200);
+  } catch (_) {
+    mainWindow.focus();
+  }
+  if (fromGamepad) {
+    sendToRenderer('window:summoned', { source: 'gamepad' });
+  }
+}
+
+function createTrayIcon() {
+  // Crisp 16x16 indigo-blue gamepad badge PNG encoded inline (zero external asset dependency)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4b83ff"/><stop offset="100%" stop-color="#8358ff"/></linearGradient></defs>
+    <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#g)"/>
+    <rect x="6" y="10" width="20" height="12" rx="5" fill="none" stroke="#fff" stroke-width="2.2"/>
+    <path d="M10 16h4M12 14v4" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="20" cy="15" r="1.3" fill="#fff"/>
+    <circle cx="22.5" cy="17.5" r="1.3" fill="#fff"/>
+  </svg>`;
+  const img = nativeImage.createFromDataURL('data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64'));
+  return img.resize({ width: 16, height: 16 });
+}
+
+function setupTray() {
+  if (tray) return;
+  try {
+    tray = new Tray(createTrayIcon());
+    tray.setToolTip('GameVault · 单机游戏海报墙（双击显示 / 手柄组合键呼出）');
+    const menu = Menu.buildFromTemplate([
+      { label: '显示 GameVault 前台', click: () => bringWindowToFront(false) },
+      { type: 'separator' },
+      {
+        label: '彻底退出',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        }
+      }
+    ]);
+    tray.setContextMenu(menu);
+    tray.on('click', () => bringWindowToFront(false));
+    tray.on('double-click', () => bringWindowToFront(false));
+  } catch (err) {
+    console.warn('[Tray] Failed to create tray icon:', err.message);
+  }
+}
 
 function getRunningSnapshot() {
   const map = {};
@@ -102,6 +178,14 @@ function createWindow() {
 
   mainWindow.on('maximize', () => sendToRenderer('window:state', { maximized: true }));
   mainWindow.on('unmaximize', () => sendToRenderer('window:state', { maximized: false }));
+
+  mainWindow.on('close', (event) => {
+    const settings = store?.getSettings?.() || {};
+    if (!isQuitting && settings.minimizeToTrayOnClose) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
 }
 
 function registerIpcHandlers() {
@@ -513,7 +597,13 @@ function registerIpcHandlers() {
 
   // Settings
   ipcMain.handle('settings:get', () => store.getSettings());
-  ipcMain.handle('settings:update', (_event, patch) => store.updateSettings(patch));
+  ipcMain.handle('settings:update', (_event, patch) => {
+    const updated = store.updateSettings(patch);
+    if (Object.prototype.hasOwnProperty.call(patch, 'gamepadSummonCombo') && hotkeyWatcher) {
+      hotkeyWatcher.start(updated.gamepadSummonCombo);
+    }
+    return updated;
+  });
 
   // Cloud Sync (Soft Router)
   ipcMain.handle('cloud:status', (_event, serverUrl) => checkCloudStatus(serverUrl));
@@ -624,12 +714,25 @@ app.whenReady().then(() => {
 
   registerIpcHandlers();
   createWindow();
+  setupTray();
+
+  hotkeyWatcher = new GamepadHotkeyWatcher(() => {
+    bringWindowToFront(true);
+  });
+  hotkeyWatcher.start(store.getSettings().gamepadSummonCombo || 'back_start');
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    else bringWindowToFront(false);
   });
 });
 
+app.on('before-quit', () => {
+  isQuitting = true;
+  if (hotkeyWatcher) hotkeyWatcher.stop();
+});
+
 app.on('window-all-closed', () => {
+  if (hotkeyWatcher) hotkeyWatcher.stop();
   if (process.platform !== 'darwin') app.quit();
 });

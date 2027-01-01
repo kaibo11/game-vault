@@ -13,6 +13,8 @@ class LibraryStore {
         scanFolders: [],
         posterScale: 1,
         minimizeOnLaunch: false,
+        minimizeToTrayOnClose: true,
+        gamepadSummonCombo: 'back_start',
         defaultScraperSource: 'steam',
         multiLaunchDelayMs: 1500,
         cloudServerUrl: 'http://192.168.71.38:8888',

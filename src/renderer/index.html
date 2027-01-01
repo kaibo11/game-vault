@@ -659,6 +659,28 @@
         </div>
         <div class="setting-item">
           <div>
+            <strong>手柄全局呼出到桌面前台（后台常驻监听）</strong>
+            <p class="muted">当软件最小化或在游戏后台时，长按手柄组合键即可直接拉回桌面最前（支持所有 XInput 手柄，防误触）。</p>
+          </div>
+          <select id="settingSummonCombo" class="select-dark">
+            <option value="back_start">Back + Start（长按 0.5 秒）</option>
+            <option value="lb_rb_start">LB + RB + Start（长按 0.5 秒）</option>
+            <option value="lb_rb_back">LB + RB + Back（长按 0.5 秒）</option>
+            <option value="off">关闭后台呼出</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <div>
+            <strong>关闭窗口时最小化到系统托盘</strong>
+            <p class="muted">点击右上角 ✕ 时隐藏到右下角托盘继续待命，随时可用手柄呼出；右键托盘图标可彻底退出。</p>
+          </div>
+          <label class="switch">
+            <input id="settingMinToTray" type="checkbox" />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-item">
+          <div>
             <strong>启动游戏后自动最小化窗口</strong>
             <p class="muted">点击开始游戏启动 EXE 后，自动将海报墙最小化到任务栏。</p>
           </div>

@@ -1458,12 +1458,22 @@ function bindEvents() {
   // Settings Modal
   $('btnSettings').addEventListener('click', () => {
     $('settingMinOnLaunch').checked = Boolean(state.settings.minimizeOnLaunch);
+    $('settingMinToTray').checked = state.settings.minimizeToTrayOnClose !== false;
+    $('settingSummonCombo').value = state.settings.gamepadSummonCombo || 'back_start';
     $('settingDefaultSource').value = state.settings.defaultScraperSource || 'steam';
     openModal('settingsModal');
   });
   $('settingMinOnLaunch').addEventListener('change', async (e) => {
     state.settings = await window.api.updateSettings({ minimizeOnLaunch: e.target.checked });
     showToast('设置已保存', 'success');
+  });
+  $('settingMinToTray').addEventListener('change', async (e) => {
+    state.settings = await window.api.updateSettings({ minimizeToTrayOnClose: e.target.checked });
+    showToast(e.target.checked ? '已开启关闭时最小化到托盘' : '已设为关闭窗口时直接退出', 'success');
+  });
+  $('settingSummonCombo').addEventListener('change', async (e) => {
+    state.settings = await window.api.updateSettings({ gamepadSummonCombo: e.target.value });
+    showToast(e.target.value === 'off' ? '已关闭后台手柄呼出' : '已更新后台手柄呼出组合键', 'success');
   });
   $('settingDefaultSource').addEventListener('change', async (e) => {
     state.settings = await window.api.updateSettings({ defaultScraperSource: e.target.value });
@@ -1517,6 +1527,11 @@ function bindEvents() {
     }
     if (game) upsertGameInState(game);
     else renderAll();
+  });
+
+  window.api.onWindowSummoned?.(() => {
+    window.gamepadController?.activateFromSummon?.();
+    showToast('已通过手柄呼出 GameVault 到前台', 'success');
   });
 
   window.api.onCloudProgress((payload) => {

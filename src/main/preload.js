@@ -83,5 +83,10 @@ contextBridge.exposeInMainWorld('api', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('window:state', listener);
     return () => ipcRenderer.removeListener('window:state', listener);
+  },
+  onWindowSummoned: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('window:summoned', listener);
+    return () => ipcRenderer.removeListener('window:summoned', listener);
   }
 });

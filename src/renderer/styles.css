@@ -1114,6 +1114,35 @@ html, body {
   background: rgba(244, 63, 94, 0.25);
   color: #fff;
 }
+.btn-stop {
+  background: linear-gradient(135deg, #f43f5e 0%, #dc2626 100%);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(244, 63, 94, 0.38);
+}
+.btn-stop:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 28px rgba(244, 63, 94, 0.52);
+}
+.play-circle-btn.stop-mode {
+  background: linear-gradient(135deg, #f43f5e 0%, #dc2626 100%);
+  box-shadow: 0 10px 28px rgba(244, 63, 94, 0.55);
+}
+.play-circle-btn.stop-mode svg {
+  margin-left: 0;
+  width: 20px;
+  height: 20px;
+}
+.quick-launch-top-btns {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.quick-launch-btns {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
 
 /* Detail Overlay */
 .detail-overlay {

@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Tray, Menu, n
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const { LibraryStore } = require('./store');
 const { scanGamesDirectory, cleanGameName } = require('./scanner');
@@ -128,6 +128,37 @@ function sendToRenderer(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
   }
+}
+
+function runTaskkill(args) {
+  return new Promise((resolve) => {
+    execFile('taskkill.exe', args, { windowsHide: true }, (err, stdout, stderr) => {
+      resolve({
+        ok: !err,
+        stdout: String(stdout || '').trim(),
+        stderr: String(stderr || '').trim()
+      });
+    });
+  });
+}
+
+const PROTECTED_EXE_NAMES = new Set([
+  'explorer.exe', 'cmd.exe', 'powershell.exe', 'pwsh.exe',
+  'conhost.exe', 'svchost.exe', 'system', 'winlogon.exe', 'csrss.exe', 'electron.exe', 'gamevault.exe'
+]);
+
+function recordSessionPlaytimeAndClear(runKey) {
+  const session = runningInstances.get(runKey);
+  if (!session) return null;
+  runningInstances.delete(runKey);
+  const elapsedSec = Math.max(0, Math.round((Date.now() - session.startedAt) / 1000));
+  const raw = store.getRawGameById(session.gameId);
+  if (raw && elapsedSec >= 3) {
+    return store.updateGame(session.gameId, {
+      playTimeSeconds: (raw.playTimeSeconds || 0) + elapsedSec
+    });
+  }
+  return store.getGameById(session.gameId);
 }
 
 function parseLaunchArgs(argsStr) {
@@ -477,6 +508,69 @@ function registerIpcHandlers() {
       total: profiles.length,
       launched,
       errors,
+      game: store.getGameById(id)
+    };
+  });
+
+  async function stopSingleInstance(id, instanceId = 'main', allowImageFallback = true) {
+    const profile = store.getLaunchProfile(id, instanceId);
+    if (!profile) throw new Error('未找到该游戏实例');
+    const runKey = `${id}::${profile.id}`;
+    const session = runningInstances.get(runKey);
+
+    let killed = false;
+    if (session?.pid) {
+      const res = await runTaskkill(['/PID', String(session.pid), '/T', '/F']);
+      killed = res.ok;
+    }
+
+    // Fallback: kill by exact exe filename if launched via UAC/shell.openPath or spawned child detached
+    if (!killed && allowImageFallback && profile.exePath) {
+      const exeName = path.basename(profile.exePath);
+      if (exeName.toLowerCase().endsWith('.exe') && !PROTECTED_EXE_NAMES.has(exeName.toLowerCase())) {
+        const res = await runTaskkill(['/IM', exeName, '/T', '/F']);
+        killed = res.ok;
+      }
+    }
+
+    const latest = recordSessionPlaytimeAndClear(runKey) || store.getGameById(id);
+    sendToRenderer('game:status', {
+      gameId: id,
+      instanceId: profile.id,
+      running: false,
+      runningMap: getRunningSnapshot(),
+      game: latest
+    });
+
+    return { ok: killed || Boolean(session), instanceName: profile.name, game: latest };
+  }
+
+  // Stop a specific running instance
+  ipcMain.handle('games:stop', async (_event, id, instanceId = 'main') => {
+    const game = store.getGameById(id);
+    if (!game) throw new Error('未找到该游戏记录');
+    const isMulti = (game.launchProfiles || []).length > 1;
+    // For multi-instance with distinct tracked PID, avoid image-name kill so sibling instances stay alive
+    const runKey = `${id}::${instanceId}`;
+    const hasTrackedPid = Boolean(runningInstances.get(runKey)?.pid);
+    return stopSingleInstance(id, instanceId, !(isMulti && hasTrackedPid));
+  });
+
+  // Stop ALL running instances of a game
+  ipcMain.handle('games:stopAll', async (_event, id) => {
+    const game = store.getGameById(id);
+    if (!game) throw new Error('未找到该游戏记录');
+    const profiles = game.launchProfiles || [];
+    let closedCount = 0;
+
+    for (const p of profiles) {
+      const res = await stopSingleInstance(id, p.id, true);
+      if (res.ok) closedCount++;
+    }
+
+    return {
+      ok: closedCount > 0,
+      closedCount,
       game: store.getGameById(id)
     };
   });

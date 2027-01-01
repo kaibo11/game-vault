@@ -268,6 +268,9 @@ function renderHero() {
   }
 
   $('heroLaunchBtn').onclick = () => triggerPlayAction(game.id);
+  const heroStopBtn = $('heroStopBtn');
+  heroStopBtn.classList.toggle('hidden', runningCnt === 0);
+  heroStopBtn.onclick = () => stopAllInstances(game.id);
   $('heroDetailBtn').onclick = () => openDetail(game.id);
   $('heroNextBtn').classList.toggle('hidden', candidates.length <= 1);
   $('heroNextBtn').onclick = () => {
@@ -341,6 +344,7 @@ function renderGames() {
       const id = btn.dataset.id;
       const action = btn.dataset.action;
       if (action === 'play') triggerPlayAction(id);
+      else if (action === 'stop') stopAllInstances(id);
       else if (action === 'fav') toggleFavorite(id);
       else if (action === 'scrape') openScrapeModal(id);
       else if (action === 'edit') openEditModal(id);
@@ -394,9 +398,13 @@ function renderPosterCard(g) {
             </button>
           </div>
           <div class="hover-center-play">
-            <button class="play-circle-btn" data-action="play" data-id="${g.id}" title="立即启动 EXE">
-              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
-            </button>
+            ${isRunning && profileCount <= 1
+              ? `<button class="play-circle-btn stop-mode" data-action="stop" data-id="${g.id}" title="关闭正在运行的游戏">
+                   <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                 </button>`
+              : `<button class="play-circle-btn" data-action="play" data-id="${g.id}" title="${profileCount > 1 ? '选择多开实例 / 关闭' : '立即启动 EXE'}">
+                   <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+                 </button>`}
           </div>
           <div class="hover-bottom-actions">
             <button class="mini-glass-btn" data-action="scrape" data-id="${g.id}" title="刮削匹配">
@@ -444,6 +452,7 @@ function renderListRow(g) {
       </div>
       <div class="list-actions">
         <button class="btn btn-glass" data-action="scrape" data-id="${g.id}">刮削</button>
+        ${isRunning ? `<button class="btn btn-stop" data-action="stop" data-id="${g.id}">关闭</button>` : ''}
         <button class="btn btn-play" data-action="play" data-id="${g.id}">
           <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
           启动
@@ -499,6 +508,11 @@ function openDetail(gameId) {
   } else {
     launchAllBtn.classList.add('hidden');
   }
+
+  const stopBtn = $('detailStopBtn');
+  stopBtn.classList.toggle('hidden', !isRunning);
+  $('detailStopText').textContent =
+    profiles.length > 1 && runningCnt > 1 ? `关闭全部 (${runningCnt})` : '关闭游戏';
 
   const metaItems = [];
   if (game.releaseYear) metaItems.push(game.releaseYear);
@@ -576,6 +590,7 @@ function openDetail(gameId) {
           </div>
           <div class="instance-actions">
             <button class="btn btn-play" data-inst-action="launch" data-inst-id="${escapeHtml(p.id)}">启动</button>
+            <button class="btn ${pRunning ? 'btn-stop' : 'btn-danger-subtle'}" data-inst-action="stop" data-inst-id="${escapeHtml(p.id)}" title="${pRunning ? '立即关闭该实例' : '尝试按进程名强制关闭'}">关闭</button>
             <button class="btn btn-glass" data-inst-action="folder" data-inst-id="${escapeHtml(p.id)}">目录</button>
             <button class="btn btn-glass" data-inst-action="edit" data-inst-id="${escapeHtml(p.id)}">编辑</button>
             ${p.isMain ? '' : `<button class="btn btn-danger-subtle" data-inst-action="delete" data-inst-id="${escapeHtml(p.id)}">删除</button>`}
@@ -591,6 +606,8 @@ function openDetail(gameId) {
       const instId = btn.dataset.instId;
       if (action === 'launch') {
         launchGame(game.id, instId);
+      } else if (action === 'stop') {
+        stopGame(game.id, instId);
       } else if (action === 'folder') {
         const ok = await window.api.openGameFolder(game.id, instId);
         if (!ok) showToast('找不到该实例目录', 'error');
@@ -685,6 +702,37 @@ async function launchAllInstances(gameId) {
   }
 }
 
+async function stopGame(gameId, instanceId = 'main') {
+  try {
+    const res = await window.api.stopGame(gameId, instanceId);
+    if (res?.game) upsertGameInState(res.game);
+    const label = res?.instanceName && res.instanceName !== '主客户端' ? ` - ${res.instanceName}` : '';
+    if (res?.ok) {
+      showToast(`已关闭「${res?.game?.title || '游戏'}${label}」`, 'success');
+    } else {
+      showToast('未检测到该游戏正在运行中的进程');
+    }
+  } catch (err) {
+    const msg = String(err.message || '关闭失败').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+    showToast(msg, 'error');
+  }
+}
+
+async function stopAllInstances(gameId) {
+  try {
+    const res = await window.api.stopAllInstances(gameId);
+    if (res?.game) upsertGameInState(res.game);
+    if (res?.ok) {
+      showToast(`已关闭「${res?.game?.title || '游戏'}」（共关闭 ${res.closedCount} 个实例）`, 'success');
+    } else {
+      showToast('未检测到该游戏正在运行中的进程');
+    }
+  } catch (err) {
+    const msg = String(err.message || '关闭失败').replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '');
+    showToast(msg, 'error');
+  }
+}
+
 function openInstanceModal(gameId, instanceId = '') {
   const game = state.games.find((g) => g.id === gameId);
   if (!game) return;
@@ -713,8 +761,10 @@ function openQuickLaunchModal(gameId) {
   state.quickLaunchGameId = gameId;
   const profiles = game.launchProfiles || [];
   const delaySec = (Number(state.settings.multiLaunchDelayMs ?? 1500) / 1000).toFixed(1);
-  $('quickLaunchTitle').textContent = `${game.title} · 选择多开实例`;
-  $('quickLaunchAllText').textContent = `⚡ 一键全部多开（${profiles.length} 个客户端，间隔 ${delaySec}s）`;
+  const runningCnt = getRunningInstances(game.id).length;
+  $('quickLaunchTitle').textContent = `${game.title} · 多开实例控制`;
+  $('quickLaunchAllText').textContent = `⚡ 一键全部多开（${profiles.length} 个，间隔 ${delaySec}s）`;
+  $('btnQuickStopAll').classList.toggle('hidden', runningCnt === 0);
 
   const list = $('quickLaunchList');
   list.innerHTML = profiles
@@ -730,7 +780,10 @@ function openQuickLaunchModal(gameId) {
             </div>
             <div class="quick-launch-sub" title="${escapeHtml(p.exePath)}">${escapeHtml(p.exePath)}</div>
           </div>
-          <button class="btn btn-play" data-ql-inst="${escapeHtml(p.id)}">启动</button>
+          <div class="quick-launch-btns">
+            ${running ? `<button class="btn btn-stop" data-ql-stop="${escapeHtml(p.id)}">关闭</button>` : ''}
+            <button class="btn btn-play" data-ql-inst="${escapeHtml(p.id)}">启动</button>
+          </div>
         </div>
       `;
     })
@@ -741,6 +794,14 @@ function openQuickLaunchModal(gameId) {
       const instId = btn.dataset.qlInst;
       closeModal('quickLaunchModal');
       await launchGame(game.id, instId);
+    });
+  });
+
+  list.querySelectorAll('button[data-ql-stop]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const instId = btn.dataset.qlStop;
+      await stopGame(game.id, instId);
+      openQuickLaunchModal(game.id);
     });
   });
 
@@ -1164,6 +1225,9 @@ function bindEvents() {
   $('detailLaunchAllBtn').addEventListener('click', () => {
     if (state.selectedGameId) launchAllInstances(state.selectedGameId);
   });
+  $('detailStopBtn').addEventListener('click', () => {
+    if (state.selectedGameId) stopAllInstances(state.selectedGameId);
+  });
   $('detailAddInstanceBtn').addEventListener('click', () => {
     if (state.selectedGameId) openInstanceModal(state.selectedGameId, '');
   });
@@ -1206,6 +1270,12 @@ function bindEvents() {
     if (!gid) return;
     closeModal('quickLaunchModal');
     await launchAllInstances(gid);
+  });
+  $('btnQuickStopAll').addEventListener('click', async () => {
+    const gid = state.quickLaunchGameId;
+    if (!gid) return;
+    closeModal('quickLaunchModal');
+    await stopAllInstances(gid);
   });
   $('btnQuickOpenDetail').addEventListener('click', () => {
     const gid = state.quickLaunchGameId;

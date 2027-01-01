@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('api', {
   // Launch & OS integration
   launchGame: (id, instanceId) => ipcRenderer.invoke('games:launch', id, instanceId),
   launchAllInstances: (id, delayMs) => ipcRenderer.invoke('games:launchAll', id, delayMs),
+  stopGame: (id, instanceId) => ipcRenderer.invoke('games:stop', id, instanceId),
+  stopAllInstances: (id) => ipcRenderer.invoke('games:stopAll', id),
   openGameFolder: (id, instanceId) => ipcRenderer.invoke('games:openFolder', id, instanceId),
   openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
 

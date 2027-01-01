@@ -72,6 +72,7 @@
       const selector = [
         '#detailLaunchBtn',
         '#detailLaunchAllBtn',
+        '#detailStopBtn',
         '#detailFavBtn',
         '#detailReplaceBackdropBtn',
         '#detailBackBtn',
@@ -144,6 +145,11 @@
 
     // Context-aware default focus
     if (ctx.type === 'detail') {
+      const stopBtn = document.getElementById('detailStopBtn');
+      if (stopBtn && candidates.includes(stopBtn)) {
+        setFocus(stopBtn, false);
+        return stopBtn;
+      }
       const launchBtn = document.getElementById('detailLaunchBtn');
       if (launchBtn && candidates.includes(launchBtn)) {
         setFocus(launchBtn, false);
